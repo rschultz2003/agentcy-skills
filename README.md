@@ -21,8 +21,9 @@ Manual install: clone the repository and copy `skills/hook-writer/` and/or `skil
 
 ```bash
 git clone https://github.com/rschultz2003/agentcy-skills.git
-cp -R agentcy-skills/skills/hook-writer <your-agent-skills-dir>/
-cp -R agentcy-skills/skills/reel-editor <your-agent-skills-dir>/
+SKILLS_DIR="$HOME/.agents/skills"  # replace with your agent's skills directory
+mkdir -p "$SKILLS_DIR"
+cp -R agentcy-skills/skills/hook-writer agentcy-skills/skills/reel-editor "$SKILLS_DIR/"
 ```
 
 ## Headline finding
@@ -139,6 +140,16 @@ See [`proof/README.md`](proof/README.md) for the summary across all three synthe
 
 ## How the research was done
 
+Key weaknesses to read up front before drawing conclusions (see full details in [`research/METHOD.md`](research/METHOD.md)):
+
+- **Hand-collected winners, weighted to large accounts:** videos were hand-collected rather than randomly sampled, and 56 of 81 come from accounts with 50k+ followers.
+- **Partial ordinary-video coverage:** on the 47 ordinary controls, 27 first-second text fields, 10 caption fields, and 15 overlay fields were not checked; hook lines are known for 24 of 47 (visible text only) and hook types for 17 of 47.
+- **Six small creators lack ordinary controls:** 6 of the 23 small creators (<50k) have no verified ordinary videos, including the only small X account.
+- **Jump cuts under-counted:** pace came from automatic scene detection, which frequently misses jump cuts within the same framing.
+- **Music coding is unreliable:** music was guessed from loudness in pauses between speech (22 of 81 unknown), so no editing rule was built from it.
+- **8-frame visual coding and no frame-accurate timing:** caption word counts came from 8 frames per video; time to first word, exact cut count, pause lengths, words per minute, and title duration were not measured for any video.
+- **Date drift and agent-only URL checks:** some Instagram post dates were decoded from reel IDs (with at least one differing by a few days), and URLs were verified by the collecting AI agents rather than independently.
+
 All counts are recomputed deterministically from public posts by `research/scripts/recount.py`:
 
 <!-- BEGIN:RECOUNT_SUMMARY_STATS -->
@@ -155,17 +166,6 @@ Full documentation and data:
 - [`research/findings.md`](research/findings.md): full recounted tables across all 81 viral videos.
 - [`research/hit_vs_ordinary.md`](research/hit_vs_ordinary.md): 17-creator paired comparison and anonymized Creator A to Q length table (raw ordinary-video rows are kept out of the public repo for creator privacy).
 - [`research/viral_videos.csv`](research/viral_videos.csv): the 81 public viral rows with public counts (`why_it_worked` removed).
-
-Key weaknesses to read before drawing conclusions:
-
-- **Hand-collected winners, weighted to large accounts:** videos were hand-collected rather than randomly sampled, and 56 of 81 come from accounts with 50k+ followers.
-- **Jump cuts under-counted:** pace came from automatic scene detection, which frequently misses jump cuts within the same framing.
-- **Music coding is unreliable:** music was guessed from loudness in pauses between speech (22 of 81 unknown), so no editing rule was built from it.
-- **8-frame visual coding:** caption word counts and visual fields were read from 8 frames per video rather than frame-by-frame playback.
-- **No frame-accurate timing measured:** time to first word, exact cut count, pause lengths, words per minute, and title duration were not measured for any video.
-- **Partial ordinary-video coverage:** on the 47 ordinary controls, 27 first-second text fields, 10 caption fields, and 15 overlay fields were not checked; hook lines are known for 24 of 47 (visible text only) and hook types for 17 of 47.
-- **Six small creators lack ordinary controls:** 6 of the 23 small creators (<50k) have no verified ordinary videos, including the only small X account.
-- **Date drift and agent-only URL checks:** some Instagram post dates were decoded from reel IDs (with at least one differing by a few days), and URLs were verified by the collecting AI agents rather than independently.
 
 ## Requirements and supported agents
 

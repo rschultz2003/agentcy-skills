@@ -925,7 +925,11 @@ def update_readme_markdown(readme_text: str, payload: dict[str, Any]) -> tuple[s
     return updated, replaced
 
 
-def check_readme_markdown(readme_path: Path, payload: dict[str, Any]) -> list[str]:
+def check_readme_markdown(
+    readme_path: Path,
+    payload: dict[str, Any],
+    require_all_blocks: bool = False,
+) -> list[str]:
     """Verify marked recount blocks in README match recount output byte-for-byte."""
     if not readme_path.is_file():
         return [f"Missing README file for --check: {readme_path}"]
@@ -936,6 +940,12 @@ def check_readme_markdown(readme_path: Path, payload: dict[str, Any]) -> list[st
             f"{readme_path} contains no marked recount blocks "
             f"({', '.join(sorted(README_BLOCK_RENDERERS))})"
         ]
+    if require_all_blocks:
+        missing = sorted(set(README_BLOCK_RENDERERS) - set(blocks))
+        if missing:
+            return [
+                f"{readme_path} is missing required marked recount blocks: {', '.join(missing)}"
+            ]
     if raw != expected:
         return [
             f"{readme_path} marked recount blocks ({', '.join(blocks)}) do not match "
@@ -950,6 +960,7 @@ def check_committed_outputs(
     findings_md_path: Path,
     ordinary_csv: Path | None = None,
     readme_path: Path | None = None,
+    require_all_readme_blocks: bool = False,
 ) -> list[str]:
     """Verify committed recount.json, findings.md, and optional README blocks match."""
     errors: list[str] = []
@@ -995,7 +1006,13 @@ def check_committed_outputs(
         )
 
     if readme_path is not None:
-        errors.extend(check_readme_markdown(readme_path, expected_payload))
+        errors.extend(
+            check_readme_markdown(
+                readme_path,
+                expected_payload,
+                require_all_blocks=require_all_readme_blocks,
+            )
+        )
 
     return errors
 
@@ -1072,7 +1089,7 @@ def main(argv: list[str] | None = None) -> int:
             and args.json_path.resolve() == DEFAULT_RECOUNT_JSON.resolve()
             and args.findings_path.resolve() == DEFAULT_FINDINGS_MD.resolve()
         )
-        if readme_to_check is None and is_default_repo_check and DEFAULT_README_MD.is_file():
+        if readme_to_check is None and is_default_repo_check:
             readme_to_check = DEFAULT_README_MD
         errors = check_committed_outputs(
             viral_csv=args.viral,
@@ -1080,6 +1097,7 @@ def main(argv: list[str] | None = None) -> int:
             findings_md_path=args.findings_path,
             ordinary_csv=args.ordinary,
             readme_path=readme_to_check,
+            require_all_readme_blocks=is_default_repo_check,
         )
         if errors:
             for err in errors:
