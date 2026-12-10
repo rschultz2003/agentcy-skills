@@ -136,8 +136,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     video = args.video.expanduser().resolve()
+    overlays = [parse_overlay_arg(spec) for spec in args.overlays]
+    zoom_lines = [parse_zoom_arg(spec) for spec in args.zoom_lines]
     validate_output_not_inputs(
-        [video, args.transcript, args.inspect, args.hook_json, args.silences_json],
+        [
+            video,
+            args.transcript,
+            args.inspect,
+            args.hook_json,
+            args.silences_json,
+            *(ov["path"] for ov in overlays),
+        ],
         args.out,
     )
     inspect_meta: dict[str, Any] = (
@@ -165,9 +174,6 @@ def main(argv: list[str] | None = None) -> int:
             min_duration=min_detect,
             duration=float(inspect_meta["duration"]),
         )
-
-    overlays = [parse_overlay_arg(spec) for spec in args.overlays]
-    zoom_lines = [parse_zoom_arg(spec) for spec in args.zoom_lines]
 
     edl = build_edl(
         source_path=video,

@@ -333,6 +333,65 @@ class TestEdlSafetyAndScorecard(unittest.TestCase):
         self.assertNotEqual(_lib.compute_edl_hash(edl_a), _lib.compute_edl_hash(edl_b))
         self.assertEqual(_lib.compute_edl_hash(edl_a), _lib.compute_edl_hash(dict(edl_a)))
 
+    def test_plan_edit_refuses_to_overwrite_overlay_asset(self) -> None:
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            video = tmp_dir / "raw.mp4"
+            video.write_bytes(b"fake-video")
+            overlay = tmp_dir / "ov.png"
+            original_bytes = b"\x89PNG\r\n\x1a\nfake-overlay"
+            overlay.write_bytes(original_bytes)
+            inspect_json = tmp_dir / "inspect.json"
+            inspect_json.write_text(
+                json.dumps(
+                    {
+                        "duration": 5.0,
+                        "width": 1920,
+                        "height": 1080,
+                        "fps": 30.0,
+                        "orientation": "horizontal",
+                        "rotation": 0,
+                        "has_audio": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            transcript_json = tmp_dir / "transcript.json"
+            transcript_json.write_text(
+                json.dumps({"language": "en", "duration": 5.0, "words": []}),
+                encoding="utf-8",
+            )
+            silences_json = tmp_dir / "silences.json"
+            silences_json.write_text(json.dumps({"silences": []}), encoding="utf-8")
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "plan_edit.py"),
+                    "--video",
+                    str(video),
+                    "--transcript",
+                    str(transcript_json),
+                    "--inspect",
+                    str(inspect_json),
+                    "--silences-json",
+                    str(silences_json),
+                    "--overlays",
+                    f"{overlay}@0:1",
+                    "--out",
+                    str(overlay),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("Refusing to overwrite input file", proc.stderr)
+            self.assertEqual(overlay.read_bytes(), original_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()

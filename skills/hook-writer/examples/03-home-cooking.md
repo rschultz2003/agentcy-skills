@@ -46,7 +46,7 @@ First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 sma
 4. **Number or result** *(11 words)*
    - **Spoken hook**: "Pound chicken evenly and pull at 165 on an instant thermometer."
    - **First-second title**: `Even thickness + 165F thermometer check`
-5. **Visual surprise** *(11 words; requires side-by-side slice shot on frame 1)*
+5. **Visual surprise** *(12 words; requires side-by-side slice shot on frame 1)*
    - **Spoken hook**: "Same pan, same heat, one chicken breast pounded flat, one left thick."
    - **First-second title**: `Pounded flat vs uneven chicken breast`
 
@@ -62,7 +62,7 @@ First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 sma
 | 2. "Why does your pan-seared chicken breast always turn out dry?" | Question | 10 | 4 | 4 | 5 | 5 | 5 | 23 | PASS |
 | 3. "Stop timing chicken breast by minutes when one half is double." | Contrarian take | 11 | 4 | 4 | 5 | 4 | 5 | 22 | PASS |
 | 4. "Pound chicken evenly and pull at 165 on an instant thermometer." | Number or result | 11 | 5 | 3 | 5 | 4 | 5 | 22 | PASS |
-| 5. "Same pan, same heat, one chicken breast pounded flat, one left thick." | Visual surprise | 11 | 5 | 5 | 4 | 4 | 5 | 23 | PASS |
+| 5. "Same pan, same heat, one chicken breast pounded flat, one left thick." | Visual surprise | 12 | 5 | 5 | 4 | 4 | 5 | 23 | PASS |
 
 Note on spoken pacing: Options 3, 4, and 5 score 4 on `Speakable (<3s)` because `165` expands to three spoken words ("one sixty five") and the paired clauses in Options 3 and 5 need an extra breath.
 
