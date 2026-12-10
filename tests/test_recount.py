@@ -642,6 +642,118 @@ class TestCommittedResearchArtifacts(unittest.TestCase):
         for handle in small_handles:
             self.assertNotIn(handle, md_lower)
 
+    def test_readme_marked_blocks_write_and_drift_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            viral_csv = tmp / "viral.csv"
+            ord_csv = tmp / "ordinary.csv"
+            out_json = tmp / "recount.json"
+            out_findings = tmp / "findings.md"
+            readme = tmp / "README.md"
+
+            _write_csv(viral_csv, VIRAL_COLUMNS, _synthetic_viral_rows())
+            _write_csv(ord_csv, ORDINARY_COLUMNS, _synthetic_ordinary_rows())
+            readme.write_text(
+                "# Demo\n\n"
+                "<!-- BEGIN:RECOUNT_HIT_VS_ORDINARY_TABLE -->\nplaceholder\n"
+                "<!-- END:RECOUNT_HIT_VS_ORDINARY_TABLE -->\n\n"
+                "<!-- BEGIN:RECOUNT_SUMMARY_STATS -->\nplaceholder\n"
+                "<!-- END:RECOUNT_SUMMARY_STATS -->\n",
+                encoding="utf-8",
+            )
+
+            rc = recount.main(
+                [
+                    "--viral",
+                    str(viral_csv),
+                    "--ordinary",
+                    str(ord_csv),
+                    "--write-json",
+                    str(out_json),
+                    "--write-findings",
+                    str(out_findings),
+                    "--write-readme",
+                    str(readme),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                recount.check_committed_outputs(
+                    viral_csv=viral_csv,
+                    recount_json_path=out_json,
+                    findings_md_path=out_findings,
+                    readme_path=readme,
+                ),
+                [],
+            )
+
+            # Mutate a count in the synthetic README and confirm --check flags drift
+            drifted = readme.read_text(encoding="utf-8").replace("Hits (3)", "Hits (99)")
+            readme.write_text(drifted, encoding="utf-8")
+            errors = recount.check_committed_outputs(
+                viral_csv=viral_csv,
+                recount_json_path=out_json,
+                findings_md_path=out_findings,
+                readme_path=readme,
+            )
+            self.assertTrue(any("marked recount blocks" in err for err in errors))
+
+    def test_ordinary_pair_creator_mismatch_rejected(self) -> None:
+        hits = _synthetic_viral_rows()
+        bad_ordinary = [
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_bad",
+                creator_handle="wrong_creator",
+                paired_viral_url="https://example.com/reel/hit_alpha",
+            )
+        ]
+        with self.assertRaises(ValueError):
+            recount.recount_ordinary(hits, bad_ordinary)
+
+    def test_write_json_without_ordinary_preserves_existing_aggregate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            viral_csv = tmp / "viral.csv"
+            ord_csv = tmp / "ordinary.csv"
+            out_json = tmp / "recount.json"
+            out_findings = tmp / "findings.md"
+
+            _write_csv(viral_csv, VIRAL_COLUMNS, _synthetic_viral_rows())
+            _write_csv(ord_csv, ORDINARY_COLUMNS, _synthetic_ordinary_rows())
+            self.assertEqual(
+                recount.main(
+                    [
+                        "--viral",
+                        str(viral_csv),
+                        "--ordinary",
+                        str(ord_csv),
+                        "--write-json",
+                        str(out_json),
+                        "--write-findings",
+                        str(out_findings),
+                    ]
+                ),
+                0,
+            )
+            before = json.loads(out_json.read_text(encoding="utf-8"))["hit_vs_ordinary"]
+
+            # Re-run --write-json and --write-findings WITHOUT --ordinary
+            self.assertEqual(
+                recount.main(
+                    [
+                        "--viral",
+                        str(viral_csv),
+                        "--write-json",
+                        str(out_json),
+                        "--write-findings",
+                        str(out_findings),
+                    ]
+                ),
+                0,
+            )
+            after = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(after.get("hit_vs_ordinary"), before)
+
 
 if __name__ == "__main__":
     unittest.main()

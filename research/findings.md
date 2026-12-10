@@ -84,7 +84,7 @@ Small-account breakouts cluster in three formats: green screen over images or a 
 
 ## 6. Hit versus ordinary summary
 
-**Headline finding: no edit separated a creator's hit from their ordinary videos.** Across 17 paired small creators and 47 ordinary Instagram Reels (compared only against each creator's own hit), packaging matched on both sides:
+**Headline finding: no edit separated a creator's hit from their ordinary videos.** Across 17 paired small creators and 47 ordinary Instagram Reels (compared only against each creator's own hit), no observed edit consistently separated breakout hits from ordinary uploads:
 
 - **First-second text:** 17 of 17 hits vs 20 yes, 0 no, 27 not checked in ordinary videos.
 - **Captions:** 17 of 17 hits vs 37 yes, 0 no, 10 not checked in ordinary videos.
@@ -97,6 +97,6 @@ Full anonymized breakdown and coverage caveats are in [`hit_vs_ordinary.md`](hit
 
 This section is an interpretation of the counts above, not a measured causal finding:
 
-- **Baseline packaging looks like table stakes for small accounts.** Almost every small-account breakout in the dataset used first-second on-screen text, burned-in captions, and visual inserts or overlays, and the paired creators used those same elements on their ordinary videos too.
-- **Editing alone does not explain why one post breaks out.** Because hits and ordinary videos from the same creators shared the same observed packaging, this dataset does not support any claim that an edit causes virality. The difference likely sits in the topic, premise, and opening line, which remains an unmeasured hypothesis in this dataset.
+- **Baseline packaging looks like table stakes for small accounts.** Almost every small-account breakout in the dataset used first-second on-screen text, burned-in captions, and visual inserts or overlays, and where checked the paired creators used those baseline elements on their ordinary videos too.
+- **Editing alone does not explain why one post breaks out.** Because no observed edit consistently separated hits from ordinary videos by the same creators, this dataset does not support any claim that an edit causes virality. The difference likely sits in the topic, premise, and opening line, which remains an unmeasured hypothesis in this dataset.
 - **Weaknesses matter.** Winners were hand-collected rather than sampled, 56 of 81 come from accounts with 50k or more followers, automatic scene detection under-counts jump cuts, music estimates are unreliable, and frame-accurate timing was not measured. Read [`METHOD.md`](METHOD.md) before drawing stronger conclusions.

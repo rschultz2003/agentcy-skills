@@ -2,7 +2,7 @@
 
 **Headline finding: no edit separated a creator's hit from their ordinary videos.**
 
-Across 17 small-account creators (under 50,000 followers) and 47 of their own ordinary Instagram Reels, each creator used the same observed packaging on their ordinary uploads as they did on their breakout hit.
+Across 17 small-account creators (under 50,000 followers) and 47 of their own ordinary Instagram Reels, no observed edit consistently separated breakout hits from ordinary uploads.
 
 ## 1. Aggregate comparison (17 hits vs 47 ordinary Reels)
 
@@ -10,9 +10,9 @@ Each creator's hit from [`viral_videos.csv`](viral_videos.csv) is counted once a
 
 | Edit | Paired hits (n = 17) | Ordinary Reels (n = 47) | Notes |
 | --- | --- | --- | --- |
-| On-screen text in first second | 17 yes | 20 yes, 0 no, 27 not checked | Every verified ordinary video also had first-second text |
-| Captions | 17 yes (14 standard, 3 word-by-word) | 37 yes (32 standard, 5 word-by-word), 0 no, 10 not checked | Same caption style repeated within creator |
-| B-roll or overlays | 14 yes, 3 no | 32 yes, 0 no, 15 not checked | Creators who used inserts on hits also used them on controls |
+| On-screen text in first second | 17 yes | 20 yes, 0 no, 27 not checked | Every checked ordinary video had first-second text (27 not checked) |
+| Captions | 17 yes (14 standard, 3 word-by-word) | 37 yes (32 standard, 5 word-by-word), 0 no, 10 not checked | Every checked ordinary video had captions; 2 controls used a different caption style than their paired hit |
+| B-roll or overlays | 14 yes, 3 no | 32 yes, 0 no, 15 not checked | Every checked ordinary video had inserts or overlays, including 5 controls whose paired hit had none |
 
 Important reading notes:
 

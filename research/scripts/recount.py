@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import statistics
 import sys
 from collections import Counter, defaultdict
@@ -16,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_VIRAL_CSV = REPO_ROOT / "research" / "viral_videos.csv"
 DEFAULT_RECOUNT_JSON = REPO_ROOT / "research" / "recount.json"
 DEFAULT_FINDINGS_MD = REPO_ROOT / "research" / "findings.md"
+DEFAULT_README_MD = REPO_ROOT / "README.md"
 
 SMALL_ACCOUNT_THRESHOLD = 50_000
 
@@ -403,6 +405,7 @@ def recount_ordinary(
     hits_by_url = {r["url"].strip(): r for r in hit_rows}
 
     grouped: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+    creator_to_hit: dict[str, str] = {}
     for row in ordinary_rows:
         handle = row["creator_handle"].strip()
         paired_url = row["paired_viral_url"].strip()
@@ -410,6 +413,20 @@ def recount_ordinary(
             raise ValueError(
                 f"Ordinary row references paired_viral_url not found in viral CSV: {paired_url}"
             )
+        hit = hits_by_url[paired_url]
+        hit_handle = hit["creator_handle"].strip()
+        if handle.lower() != hit_handle.lower():
+            raise ValueError(
+                f"Ordinary row creator_handle ({handle!r}) does not match paired hit "
+                f"creator_handle ({hit_handle!r}) for {paired_url}"
+            )
+        norm_handle = handle.lower()
+        if norm_handle in creator_to_hit and creator_to_hit[norm_handle] != paired_url:
+            raise ValueError(
+                f"Creator {handle!r} references multiple paired hits: "
+                f"{creator_to_hit[norm_handle]} and {paired_url}"
+            )
+        creator_to_hit[norm_handle] = paired_url
         grouped[(handle, paired_url)].append(row)
 
     paired_hits = [hits_by_url[paired_url] for (_handle, paired_url) in grouped]
@@ -776,7 +793,8 @@ def render_findings_markdown(payload: dict[str, Any]) -> str:
                 "**Headline finding: no edit separated a creator's hit from their ordinary "
                 "videos.** "
                 f"Across {pc} paired small creators and {ov} ordinary Instagram Reels "
-                "(compared only against each creator's own hit), packaging matched on both sides:",
+                "(compared only against each creator's own hit), no observed edit consistently "
+                "separated breakout hits from ordinary uploads:",
                 "",
                 f"- **First-second text:** {t_h['yes']} of {pc} hits vs "
                 f"{t_o['yes']} yes, {t_o['no']} no, {t_o['not_checked']} not checked in ordinary "
@@ -806,10 +824,10 @@ def render_findings_markdown(payload: dict[str, Any]) -> str:
             "",
             "- **Baseline packaging looks like table stakes for small accounts.** Almost every "
             "small-account breakout in the dataset used first-second on-screen text, burned-in "
-            "captions, and visual inserts or overlays, and the paired creators used those same "
-            "elements on their ordinary videos too.",
-            "- **Editing alone does not explain why one post breaks out.** Because hits and "
-            "ordinary videos from the same creators shared the same observed packaging, this "
+            "captions, and visual inserts or overlays, and where checked the paired creators used "
+            "those baseline elements on their ordinary videos too.",
+            "- **Editing alone does not explain why one post breaks out.** Because no observed "
+            "edit consistently separated hits from ordinary videos by the same creators, this "
             "dataset does not support any claim that an edit causes virality. The difference "
             "likely sits in the topic, premise, and opening line, which remains an unmeasured "
             "hypothesis in this dataset.",
@@ -825,13 +843,115 @@ def render_findings_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_readme_hit_vs_ordinary_table(payload: dict[str, Any]) -> str:
+    """Render the README hit-vs-ordinary comparison table from recount payload."""
+    hvo = payload.get("hit_vs_ordinary")
+    if not hvo:
+        raise ValueError("Payload has no 'hit_vs_ordinary' data for README table rendering")
+    pc = hvo["paired_creators"]
+    ov = hvo["ordinary_videos"]
+    t_h = hvo["on_screen_text_in_first_second"]["hits"]
+    t_o = hvo["on_screen_text_in_first_second"]["ordinary"]
+    c_h = hvo["captions"]["hits"]
+    c_o = hvo["captions"]["ordinary"]
+    b_h = hvo["b_roll_or_overlays"]["hits"]
+    b_o = hvo["b_roll_or_overlays"]["ordinary"]
+    return "\n".join(
+        [
+            f"| Edit | Hits ({pc}) | Ordinary ({ov}) |",
+            "| --- | --- | --- |",
+            f"| Text in first second | {t_h['yes']} | "
+            f"{t_o['yes']} yes, {t_o['no']} no, {t_o['not_checked']} not checked |",
+            f"| Captions | {c_h['present']} | "
+            f"{c_o['present']} yes, {c_o['none']} no, {c_o['not_checked']} not checked |",
+            f"| B-roll or overlays | {b_h['present']} | "
+            f"{b_o['present']} yes, {b_o['no']} no, {b_o['not_checked']} not checked |",
+        ]
+    )
+
+
+def render_readme_summary_stats(payload: dict[str, Any]) -> str:
+    """Render the README key dataset counts summary from recount payload."""
+    h = payload["hits"]
+    total = h["total_rows"]
+    small_n = h["small_accounts"]["video_count"]
+    dur_all = h["duration_seconds"]["all"]
+    dur_small = h["duration_seconds"]["small"]
+    return "\n".join(
+        [
+            f"- **Dataset size:** {total} viral videos "
+            f"({h['platforms'].get('Instagram', 0)} Instagram, {h['platforms'].get('X', 0)} X), "
+            f"including {small_n} from accounts under 50k followers.",
+            f"- **On-screen text in first second:** "
+            f"{h['on_screen_text_in_first_second']['all_yes']} of {total} "
+            f"({h['on_screen_text_in_first_second']['small_yes']} of {small_n} small accounts).",
+            f"- **Captions burned in:** {h['captions']['all']['present']} of {total} "
+            f"({h['captions']['small']['present']} of {small_n} small accounts; "
+            f"{h['captions']['all']['standard']} plain vs "
+            f"{h['captions']['all']['word_by_word_highlight']} word-by-word highlight).",
+            f"- **B-roll, inserts, or overlays:** {h['b_roll_or_overlays']['all']['present']} "
+            f"of {total} ({h['b_roll_or_overlays']['small']['present']} of {small_n} small "
+            "accounts).",
+            f"- **Length:** median {_format_number(dur_all['median'])}s "
+            f"(middle half {_format_number(dur_all['q1'])} to {_format_number(dur_all['q3'])}s); "
+            f"small accounts median {_format_number(dur_small['median'])}s "
+            f"({_format_number(dur_small['q1'])} to {_format_number(dur_small['q3'])}s).",
+        ]
+    )
+
+
+README_BLOCK_RENDERERS = {
+    "RECOUNT_HIT_VS_ORDINARY_TABLE": render_readme_hit_vs_ordinary_table,
+    "RECOUNT_SUMMARY_STATS": render_readme_summary_stats,
+}
+
+
+def update_readme_markdown(readme_text: str, payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """Replace marked recount blocks in a README string; return (updated_text, block_names)."""
+    updated = readme_text
+    replaced: list[str] = []
+    for name, renderer in README_BLOCK_RENDERERS.items():
+        begin_marker = f"<!-- BEGIN:{name} -->"
+        end_marker = f"<!-- END:{name} -->"
+        pattern = re.compile(
+            re.escape(begin_marker) + r".*?" + re.escape(end_marker),
+            re.DOTALL,
+        )
+        if pattern.search(updated):
+            block_content = renderer(payload)
+            replacement = f"{begin_marker}\n{block_content}\n{end_marker}"
+            updated = pattern.sub(lambda _m, rep=replacement: rep, updated)
+            replaced.append(name)
+    return updated, replaced
+
+
+def check_readme_markdown(readme_path: Path, payload: dict[str, Any]) -> list[str]:
+    """Verify marked recount blocks in README match recount output byte-for-byte."""
+    if not readme_path.is_file():
+        return [f"Missing README file for --check: {readme_path}"]
+    raw = readme_path.read_text(encoding="utf-8")
+    expected, blocks = update_readme_markdown(raw, payload)
+    if not blocks:
+        return [
+            f"{readme_path} contains no marked recount blocks "
+            f"({', '.join(sorted(README_BLOCK_RENDERERS))})"
+        ]
+    if raw != expected:
+        return [
+            f"{readme_path} marked recount blocks ({', '.join(blocks)}) do not match "
+            "recount output; rerun research/scripts/recount.py --write-readme README.md"
+        ]
+    return []
+
+
 def check_committed_outputs(
     viral_csv: Path,
     recount_json_path: Path,
     findings_md_path: Path,
     ordinary_csv: Path | None = None,
+    readme_path: Path | None = None,
 ) -> list[str]:
-    """Verify committed recount.json and findings.md match recomputed values byte-for-byte."""
+    """Verify committed recount.json, findings.md, and optional README blocks match."""
     errors: list[str] = []
 
     if not recount_json_path.is_file():
@@ -874,6 +994,9 @@ def check_committed_outputs(
             "rerun research/scripts/recount.py"
         )
 
+    if readme_path is not None:
+        errors.extend(check_readme_markdown(readme_path, expected_payload))
+
     return errors
 
 
@@ -907,6 +1030,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write rendered findings markdown to this path.",
     )
     parser.add_argument(
+        "--write-readme",
+        type=Path,
+        default=None,
+        help="Update marked recount stat blocks inside this README markdown file.",
+    )
+    parser.add_argument(
         "--json-path",
         type=Path,
         default=DEFAULT_RECOUNT_JSON,
@@ -919,9 +1048,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Committed findings.md path for --check (default: research/findings.md).",
     )
     parser.add_argument(
+        "--readme-path",
+        type=Path,
+        default=None,
+        help="Optional README.md path whose marked recount blocks are verified during --check.",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify committed recount.json (hits section) and findings.md match byte-for-byte.",
+        help="Verify committed recount.json, findings.md, and marked README blocks match.",
     )
     return parser.parse_args(argv)
 
@@ -931,33 +1066,39 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
     if args.check:
+        readme_to_check = args.readme_path
+        if readme_to_check is None and DEFAULT_README_MD.is_file():
+            if "<!-- BEGIN:RECOUNT_" in DEFAULT_README_MD.read_text(encoding="utf-8"):
+                readme_to_check = DEFAULT_README_MD
         errors = check_committed_outputs(
             viral_csv=args.viral,
             recount_json_path=args.json_path,
             findings_md_path=args.findings_path,
             ordinary_csv=args.ordinary,
+            readme_path=readme_to_check,
         )
         if errors:
             for err in errors:
                 print(f"ERROR: {err}", file=sys.stderr)
             return 1
-        print("OK: recount.json and findings.md match viral_videos.csv byte-for-byte.")
+        print("OK: recount.json, findings.md, and marked README blocks match.")
         return 0
 
     hit_rows = load_csv_rows(args.viral)
     ordinary_rows = load_csv_rows(args.ordinary) if args.ordinary is not None else None
     payload = build_recount_payload(hit_rows, ordinary_rows)
 
-    # Preserve existing hit_vs_ordinary when regenerating findings without local ordinary CSV.
-    if (
-        ordinary_rows is None
-        and args.write_json is None
-        and args.write_findings is not None
-        and args.json_path.is_file()
-    ):
-        existing = json.loads(args.json_path.read_text(encoding="utf-8"))
-        if "hit_vs_ordinary" in existing:
-            payload["hit_vs_ordinary"] = existing["hit_vs_ordinary"]
+    # Preserve existing hit_vs_ordinary when regenerating without local ordinary CSV.
+    if ordinary_rows is None:
+        source_json = (
+            args.write_json
+            if (args.write_json is not None and args.write_json.is_file())
+            else args.json_path
+        )
+        if source_json.is_file():
+            existing = json.loads(source_json.read_text(encoding="utf-8"))
+            if "hit_vs_ordinary" in existing:
+                payload["hit_vs_ordinary"] = existing["hit_vs_ordinary"]
 
     if args.write_json is not None:
         args.write_json.parent.mkdir(parents=True, exist_ok=True)
@@ -967,7 +1108,18 @@ def main(argv: list[str] | None = None) -> int:
         args.write_findings.parent.mkdir(parents=True, exist_ok=True)
         args.write_findings.write_text(render_findings_markdown(payload), encoding="utf-8")
 
-    if args.write_json is None and args.write_findings is None:
+    if args.write_readme is not None:
+        raw_readme = args.write_readme.read_text(encoding="utf-8")
+        updated_readme, blocks = update_readme_markdown(raw_readme, payload)
+        if not blocks:
+            print(
+                f"ERROR: {args.write_readme} contains no marked recount blocks",
+                file=sys.stderr,
+            )
+            return 1
+        args.write_readme.write_text(updated_readme, encoding="utf-8")
+
+    if args.write_json is None and args.write_findings is None and args.write_readme is None:
         sys.stdout.write(serialize_recount_json(payload))
 
     return 0
