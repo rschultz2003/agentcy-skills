@@ -25,27 +25,26 @@ from _lib import (  # noqa: E402
 )
 
 
-def _extract_frame_rgb(video_path: Path, timestamp: float) -> Any:
-    """Decode one video frame at timestamp into a Pillow RGB image."""
+def _extract_frame_rgb(video_path: Path, timestamp: float | None) -> Any:
+    """Decode one video frame into a Pillow RGB image; timestamp=None decodes frame 1 directly."""
     from PIL import Image
 
-    cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-ss",
-        f"{max(0.0, float(timestamp)):.3f}",
-        "-i",
-        str(video_path),
-        "-frames:v",
-        "1",
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "png",
-        "-",
-    ]
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    if timestamp is not None and float(timestamp) > 0.0:
+        cmd.extend(["-ss", f"{float(timestamp):.3f}"])
+    cmd.extend(
+        [
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-",
+        ]
+    )
     proc = subprocess.run(cmd, capture_output=True, check=True)
     return Image.open(io.BytesIO(proc.stdout)).convert("RGB")
 
@@ -178,12 +177,38 @@ def _verify_title(
     if not png_str:
         return "ABSENT (missing title asset)", False
 
-    sample_t = min(0.04, max(0.0, duration * 0.05))
-    frame = _extract_frame_rgb(video_path, sample_t)
+    frame = _extract_frame_rgb(video_path, None)
     passed, _ = _verify_overlay_in_frame(frame, Path(png_str), y_offset=0)
     if passed:
         return "PRESENT (verified on frame 1)", True
     return "ABSENT (pixel check failed on frame 1)", False
+
+
+def _adjacent_cue_pngs(gap: dict[str, float], cues: list[dict[str, Any]]) -> list[Path]:
+    """Return PNG paths of cues overlapping or immediately adjacent to a caption gap."""
+    gap_start = float(gap["start"])
+    gap_end = float(gap["end"])
+    prev_cue: dict[str, Any] | None = None
+    next_cue: dict[str, Any] | None = None
+    overlapping: list[dict[str, Any]] = []
+    for cue in cues:
+        c_end = float(cue["end"])
+        c_start = float(cue["start"])
+        if c_end <= gap_start + 0.05:
+            prev_cue = cue
+        elif c_start >= gap_end - 0.05 and next_cue is None:
+            next_cue = cue
+        elif c_start < gap_end and c_end > gap_start:
+            overlapping.append(cue)
+    pngs: list[Path] = []
+    for candidate in (*overlapping, prev_cue, next_cue):
+        if candidate is not None and candidate.get("png"):
+            p = Path(candidate["png"])
+            if p not in pngs:
+                pngs.append(p)
+    if not pngs and cues and cues[0].get("png"):
+        pngs.append(Path(cues[0]["png"]))
+    return pngs
 
 
 def _verify_captions(
@@ -220,14 +245,13 @@ def _verify_captions(
     eligible_gaps = [g for g in gaps if (float(g["end"]) - float(g["start"])) >= 0.14]
     chosen_gaps = _select_evenly(eligible_gaps, 2)
     gaps_clear = 0
-    if first_cue_png is not None:
-        for gap in chosen_gaps:
-            mid = (float(gap["start"]) + float(gap["end"])) / 2.0
-            mid = min(max(0.04, mid), max(0.04, duration - 0.04))
-            frame = _extract_frame_rgb(video_path, mid)
-            false_hit, _ = _verify_overlay_in_frame(frame, first_cue_png, y_offset=strip_y)
-            if not false_hit:
-                gaps_clear += 1
+    for gap in chosen_gaps:
+        mid = (float(gap["start"]) + float(gap["end"])) / 2.0
+        mid = min(max(0.04, mid), max(0.04, duration - 0.04))
+        frame = _extract_frame_rgb(video_path, mid)
+        adjacent = _adjacent_cue_pngs(gap, cues)
+        if not any(_verify_overlay_in_frame(frame, png, y_offset=strip_y)[0] for png in adjacent):
+            gaps_clear += 1
 
     all_cues_ok = cue_passes == len(chosen_cues) and len(chosen_cues) > 0
     all_gaps_ok = gaps_clear == len(chosen_gaps)

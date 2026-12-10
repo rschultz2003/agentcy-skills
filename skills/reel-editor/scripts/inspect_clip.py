@@ -13,7 +13,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _lib import probe_video, write_json  # noqa: E402
+from _lib import probe_video, validate_output_not_inputs, write_json  # noqa: E402
 
 
 def export_reference_frames(video_path: Path, duration: float, out_dir: Path) -> list[str]:
@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     video = args.video.expanduser().resolve()
+    validate_output_not_inputs([video], args.out)
     meta = probe_video(video)
 
     if args.export_frames is not None:

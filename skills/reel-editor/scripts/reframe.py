@@ -16,6 +16,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _lib import (  # noqa: E402
     TARGET_HEIGHT,
     TARGET_WIDTH,
+    compute_edl_hash,
     read_json,
     validate_output_not_source,
     write_json,
@@ -46,6 +47,7 @@ def prepare_reframe_spec(
     )
     resolved_x = max(0.0, min(1.0, resolved_x))
     spec = {
+        "edl_hash": compute_edl_hash(edl),
         "target_width": TARGET_WIDTH,
         "target_height": TARGET_HEIGHT,
         "x_offset": resolved_x,

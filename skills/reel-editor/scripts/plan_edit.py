@@ -23,6 +23,7 @@ from _lib import (  # noqa: E402
     probe_video,
     read_json,
     run_silencedetect,
+    validate_output_not_inputs,
     write_json,
 )
 
@@ -135,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     video = args.video.expanduser().resolve()
+    validate_output_not_inputs(
+        [video, args.transcript, args.inspect, args.hook_json, args.silences_json],
+        args.out,
+    )
     inspect_meta: dict[str, Any] = (
         read_json(args.inspect) if args.inspect is not None else probe_video(video)
     )

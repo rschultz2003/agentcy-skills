@@ -8,6 +8,7 @@ pure-logic helpers and unit tests run with the Python standard library only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -699,14 +700,103 @@ def build_edl(
     }
 
 
+def compute_edl_hash(edl: dict[str, Any]) -> str:
+    """Return a deterministic SHA-256 fingerprint of an EDL dictionary."""
+    canonical = json.dumps(edl, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def build_caption_timeline(
+    cues: list[dict[str, Any]],
+    output_duration: float,
+    min_gap: float = 0.01,
+) -> tuple[list[dict[str, Any]], list[dict[str, float]]]:
+    """Build drift-free cumulative-boundary timeline entries and measurable gaps for ffconcat.
+
+    Short inter-cue gaps smaller than ``min_gap`` are folded into the next cue's start cursor
+    rather than dropped, so cumulative duration stays aligned with cue end timestamps.
+    """
+    entries: list[dict[str, Any]] = []
+    gaps: list[dict[str, float]] = []
+    cursor = 0.0
+
+    for idx, cue in enumerate(cues):
+        raw_start = float(cue["start"])
+        raw_end = float(cue["end"])
+        if raw_end <= cursor + min_gap:
+            continue
+
+        if raw_start - cursor >= min_gap:
+            gap_dur = raw_start - cursor
+            entries.append(
+                {
+                    "kind": "blank",
+                    "start": cursor,
+                    "end": raw_start,
+                    "duration": gap_dur,
+                }
+            )
+            if gap_dur >= 0.12:
+                gaps.append({"start": round(cursor, 3), "end": round(raw_start, 3)})
+            cursor = raw_start
+
+        cue_start = cursor
+        cue_dur = raw_end - cue_start
+        if cue_dur <= 0:
+            continue
+        entries.append(
+            {
+                "kind": "cue",
+                "cue_index": idx,
+                "cue": cue,
+                "start": cue_start,
+                "end": raw_end,
+                "duration": cue_dur,
+            }
+        )
+        cursor = raw_end
+
+    if output_duration > cursor + min_gap:
+        tail_dur = output_duration - cursor
+        entries.append(
+            {
+                "kind": "blank",
+                "start": cursor,
+                "end": output_duration,
+                "duration": tail_dur,
+            }
+        )
+        if tail_dur >= 0.12:
+            gaps.append({"start": round(cursor, 3), "end": round(output_duration, 3)})
+
+    return entries, gaps
+
+
 def validate_output_not_source(source_path: str | Path, output_path: str | Path) -> None:
-    """Raise ValueError if output_path resolves to the same file as source_path."""
+    """Raise ValueError if output_path resolves or hard-links to the same file as source_path."""
     src = Path(source_path).expanduser().resolve()
     dst = Path(output_path).expanduser().resolve()
     if src == dst:
         raise ValueError(
-            f"Refusing to overwrite source video: {src}. Choose a different --out path."
+            f"Refusing to overwrite input file: {src}. Choose a different --out path."
         )
+    if src.exists() and dst.exists() and os.path.samefile(src, dst):
+        raise ValueError(
+            f"Refusing to overwrite input file via hard link: {dst} -> {src}. "
+            "Choose a different --out path."
+        )
+
+
+def validate_output_not_inputs(
+    input_paths: list[str | Path | None],
+    output_path: str | Path | None,
+) -> None:
+    """Validate that output_path does not match or alias any non-None input path."""
+    if output_path is None:
+        return
+    for inp in input_paths:
+        if inp is not None:
+            validate_output_not_source(inp, output_path)
 
 
 def parse_overlay_arg(spec: str) -> dict[str, Any]:

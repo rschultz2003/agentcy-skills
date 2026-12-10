@@ -15,6 +15,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from _lib import (  # noqa: E402
+    compute_edl_hash,
     is_image_path,
     parse_overlay_arg,
     read_json,
@@ -52,7 +53,7 @@ def prepare_overlays_spec(
             }
         )
 
-    spec = {"count": len(validated), "overlays": validated}
+    spec = {"edl_hash": compute_edl_hash(edl), "count": len(validated), "overlays": validated}
     write_json(work_dir / "overlays_spec.json", spec)
     return spec
 

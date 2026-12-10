@@ -368,6 +368,18 @@ class TestReelEditorSyntheticPipeline(unittest.TestCase):
             self.assertIn("ABSENT", nt_metrics["title_status"])
             self.assertTrue(nt_metrics["captions_present"])
 
+            # Cross-manifest pixel negative control: score no_title_mp4 against the positive
+            # render's manifest to prove pixel detection fails when title is missing on frame 1.
+            pos_manifest = Path(f"{final_video}.manifest.json")
+            nt_cross = json.loads(
+                _run_script(
+                    "score.py",
+                    [str(no_title_mp4), "--manifest", str(pos_manifest), "--json"],
+                ).stdout
+            )
+            self.assertFalse(nt_cross["title_present"])
+            self.assertIn("pixel check failed on frame 1", nt_cross["title_status"])
+
             # 7. Negative control 2: --no-captions -> score.py reports captions ABSENT.
             no_cap_dir = tmp_dir / "work_no_captions"
             no_cap_edl = no_cap_dir / "edl.json"
@@ -405,6 +417,64 @@ class TestReelEditorSyntheticPipeline(unittest.TestCase):
             self.assertTrue(nc_metrics["title_present"])
             self.assertFalse(nc_metrics["captions_present"])
             self.assertIn("ABSENT", nc_metrics["captions_status"])
+
+            # Cross-manifest pixel negative control for captions.
+            nc_cross = json.loads(
+                _run_script(
+                    "score.py",
+                    [str(no_cap_mp4), "--manifest", str(pos_manifest), "--json"],
+                ).stdout
+            )
+            self.assertFalse(nc_cross["captions_present"])
+            self.assertIn("pixel check failed", nc_cross["captions_status"])
+
+            # Lingering-caption negative control: point a manifest gap directly at a later active
+            # cue's time window and confirm adjacent-cue checking flags the lingering caption.
+            pos_manifest_data = json.loads(pos_manifest.read_text(encoding="utf-8"))
+            pos_cues = pos_manifest_data["captions"]["cues"]
+            self.assertGreaterEqual(len(pos_cues), 2)
+            later_cue = pos_cues[-1]
+            linger_manifest = tmp_dir / "linger_manifest.json"
+            linger_data = json.loads(json.dumps(pos_manifest_data))
+            linger_data["captions"]["gaps"] = [
+                {
+                    "start": round(float(later_cue["start"]), 3),
+                    "end": round(float(later_cue["end"]), 3),
+                }
+            ]
+            linger_manifest.write_text(json.dumps(linger_data, indent=2), encoding="utf-8")
+            linger_metrics = json.loads(
+                _run_script(
+                    "score.py",
+                    [str(final_video), "--manifest", str(linger_manifest), "--json"],
+                ).stdout
+            )
+            self.assertFalse(linger_metrics["captions_present"])
+            self.assertEqual(linger_metrics["caption_verification"]["gaps_clear"], 0)
+
+            # Stale work_dir invalidation: change edl.json title in existing work_dir and confirm
+            # render.py regenerates title_spec.json rather than reusing stale assets.
+            updated_edl_data = json.loads(edl_json.read_text(encoding="utf-8"))
+            updated_edl_data["title"]["text"] = "Freshly regenerated title"
+            edl_json.write_text(json.dumps(updated_edl_data, indent=2), encoding="utf-8")
+            rerender_mp4 = tmp_dir / "final_rerender.mp4"
+            _run_script(
+                "render.py",
+                [
+                    "--edl",
+                    str(edl_json),
+                    "--work-dir",
+                    str(work_dir),
+                    "--out",
+                    str(rerender_mp4),
+                ],
+            )
+            refreshed_title_spec = json.loads((work_dir / "title_spec.json").read_text("utf-8"))
+            self.assertEqual(refreshed_title_spec["text"], "Freshly regenerated title")
+            rerender_metrics = json.loads(
+                _run_script("score.py", [str(rerender_mp4), "--json"]).stdout
+            )
+            self.assertTrue(rerender_metrics["title_present"])
 
             # 8. Optional features: --hook-json, highlight captions, image overlay, punch-in zoom.
             from PIL import Image

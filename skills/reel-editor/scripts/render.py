@@ -16,6 +16,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _lib import (  # noqa: E402
     TARGET_HEIGHT,
     TARGET_WIDTH,
+    compute_edl_hash,
     read_json,
     validate_output_not_source,
     write_json,
@@ -27,41 +28,54 @@ from reframe import prepare_reframe_spec  # noqa: E402
 from title import prepare_title_spec  # noqa: E402
 
 
+def _load_fresh_spec(spec_path: Path, expected_hash: str) -> dict[str, Any] | None:
+    """Return existing spec JSON only if it was generated for the exact current EDL."""
+    if not spec_path.is_file():
+        return None
+    spec = read_json(spec_path)
+    if spec.get("edl_hash") != expected_hash:
+        return None
+    return spec
+
+
 def _ensure_specs(
     edl: dict[str, Any],
     work_dir: Path,
     font_path: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     work_dir.mkdir(parents=True, exist_ok=True)
+    expected_hash = compute_edl_hash(edl)
 
-    cut_path = work_dir / "cut_spec.json"
-    cut_spec = read_json(cut_path) if cut_path.is_file() else prepare_cut_spec(edl, work_dir)
+    cut_spec = _load_fresh_spec(work_dir / "cut_spec.json", expected_hash)
+    if cut_spec is None:
+        cut_spec = prepare_cut_spec(edl, work_dir)
 
-    reframe_path = work_dir / "reframe_spec.json"
-    reframe_spec = (
-        read_json(reframe_path) if reframe_path.is_file() else prepare_reframe_spec(edl, work_dir)
-    )
+    reframe_spec = _load_fresh_spec(work_dir / "reframe_spec.json", expected_hash)
+    if reframe_spec is None:
+        reframe_spec = prepare_reframe_spec(edl, work_dir)
 
-    title_path = work_dir / "title_spec.json"
-    title_spec = (
-        read_json(title_path)
-        if title_path.is_file()
-        else prepare_title_spec(edl, work_dir, font_path=font_path)
-    )
+    title_spec = _load_fresh_spec(work_dir / "title_spec.json", expected_hash)
+    if (
+        title_spec is None
+        or font_path is not None
+        or (title_spec.get("enabled") and not Path(str(title_spec.get("png", ""))).is_file())
+    ):
+        title_spec = prepare_title_spec(edl, work_dir, font_path=font_path)
 
-    captions_path = work_dir / "captions_spec.json"
-    captions_spec = (
-        read_json(captions_path)
-        if captions_path.is_file()
-        else prepare_captions_spec(edl, work_dir, font_path=font_path)
-    )
+    captions_spec = _load_fresh_spec(work_dir / "captions_spec.json", expected_hash)
+    if (
+        captions_spec is None
+        or font_path is not None
+        or (
+            captions_spec.get("enabled")
+            and not Path(str(captions_spec.get("ffconcat", ""))).is_file()
+        )
+    ):
+        captions_spec = prepare_captions_spec(edl, work_dir, font_path=font_path)
 
-    overlays_path = work_dir / "overlays_spec.json"
-    overlays_spec = (
-        read_json(overlays_path)
-        if overlays_path.is_file()
-        else prepare_overlays_spec(edl, work_dir)
-    )
+    overlays_spec = _load_fresh_spec(work_dir / "overlays_spec.json", expected_hash)
+    if overlays_spec is None:
+        overlays_spec = prepare_overlays_spec(edl, work_dir)
 
     return {
         "cut": cut_spec,

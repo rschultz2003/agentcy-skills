@@ -20,6 +20,8 @@ from _lib import (  # noqa: E402
     CAPTION_STRIP_Y,
     DEFAULT_FPS,
     TARGET_WIDTH,
+    build_caption_timeline,
+    compute_edl_hash,
     read_json,
     resolve_font,
     validate_output_not_source,
@@ -125,6 +127,7 @@ def prepare_captions_spec(
 
     if not enabled or not cues:
         spec = {
+            "edl_hash": compute_edl_hash(edl),
             "enabled": False,
             "style": style,
             "strip_y": CAPTION_STRIP_Y,
@@ -143,55 +146,38 @@ def prepare_captions_spec(
     blank_png = frames_dir / "blank.png"
     Image.new("RGBA", (TARGET_WIDTH, CAPTION_STRIP_HEIGHT), (0, 0, 0, 0)).save(blank_png)
 
+    timeline_entries, gaps = build_caption_timeline(cues, output_duration)
     ffconcat_lines = ["ffconcat version 1.0"]
-    cursor = 0.0
     last_file = blank_png
     font_used: str | None = None
     cue_records: list[dict[str, Any]] = []
-    gaps: list[dict[str, float]] = []
 
-    for idx, cue in enumerate(cues):
-        start = max(cursor, float(cue["start"]))
-        end = float(cue["end"])
-        if end <= start + 0.01:
-            continue
-
-        if start - cursor >= 0.01:
-            gap_dur = start - cursor
+    for entry in timeline_entries:
+        if entry["kind"] == "blank":
             ffconcat_lines.append(f"file '{_ffconcat_escape(blank_png)}'")
-            ffconcat_lines.append(f"duration {gap_dur:.6f}")
+            ffconcat_lines.append(f"duration {entry['duration']:.6f}")
             last_file = blank_png
-            if gap_dur >= 0.12:
-                gaps.append({"start": round(cursor, 3), "end": round(start, 3)})
+        else:
+            cue = entry["cue"]
+            cue_idx = int(entry["cue_index"])
+            cue_png = frames_dir / f"cue_{cue_idx:04d}.png"
+            rendered = render_caption_cue_png(cue, cue_png, font_path=font_path)
+            font_used = font_used or rendered["font_used"]
 
-        cue_png = frames_dir / f"cue_{idx:04d}.png"
-        rendered = render_caption_cue_png(cue, cue_png, font_path=font_path)
-        font_used = font_used or rendered["font_used"]
+            ffconcat_lines.append(f"file '{_ffconcat_escape(cue_png)}'")
+            ffconcat_lines.append(f"duration {entry['duration']:.6f}")
+            last_file = cue_png
 
-        cue_dur = end - start
-        ffconcat_lines.append(f"file '{_ffconcat_escape(cue_png)}'")
-        ffconcat_lines.append(f"duration {cue_dur:.6f}")
-        last_file = cue_png
-
-        cue_records.append(
-            {
-                "start": round(start, 3),
-                "end": round(end, 3),
-                "text": str(cue.get("text", "")),
-                "active_index": cue.get("active_index"),
-                "png": rendered["png"],
-                "bbox": rendered["bbox"],
-            }
-        )
-        cursor = end
-
-    if output_duration > cursor + 0.01:
-        tail_dur = output_duration - cursor
-        ffconcat_lines.append(f"file '{_ffconcat_escape(blank_png)}'")
-        ffconcat_lines.append(f"duration {tail_dur:.6f}")
-        last_file = blank_png
-        if tail_dur >= 0.12:
-            gaps.append({"start": round(cursor, 3), "end": round(output_duration, 3)})
+            cue_records.append(
+                {
+                    "start": round(float(entry["start"]), 3),
+                    "end": round(float(entry["end"]), 3),
+                    "text": str(cue.get("text", "")),
+                    "active_index": cue.get("active_index"),
+                    "png": rendered["png"],
+                    "bbox": rendered["bbox"],
+                }
+            )
 
     # ffmpeg concat demuxer requires repeating the final file line so the last duration applies.
     ffconcat_lines.append(f"file '{_ffconcat_escape(last_file)}'")
@@ -200,6 +186,7 @@ def prepare_captions_spec(
     ffconcat_path.write_text("\n".join(ffconcat_lines) + "\n", encoding="utf-8")
 
     spec = {
+        "edl_hash": compute_edl_hash(edl),
         "enabled": True,
         "style": style,
         "words_per_chunk": int(cap_cfg.get("words_per_chunk", 3)),

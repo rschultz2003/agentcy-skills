@@ -16,6 +16,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from _lib import (  # noqa: E402
     DEFAULT_FPS,
+    compute_edl_hash,
     read_json,
     validate_output_not_source,
     write_json,
@@ -83,6 +84,7 @@ def prepare_cut_spec(edl: dict[str, Any], work_dir: Path) -> dict[str, Any]:
     fps = float(edl.get("source", {}).get("fps") or DEFAULT_FPS)
     norm_fps = DEFAULT_FPS if fps <= 0 else round(min(max(fps, 24.0), 60.0), 3)
     spec = {
+        "edl_hash": compute_edl_hash(edl),
         "source": edl["source"]["path"],
         "has_audio": bool(edl["source"].get("has_audio", True)),
         "fps": norm_fps,

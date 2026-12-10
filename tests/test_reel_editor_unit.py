@@ -294,6 +294,45 @@ class TestEdlSafetyAndScorecard(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 0, f"{name} --help failed: {proc.stderr}")
 
+    def test_validate_output_not_source_blocks_hard_links_and_symlinks(self) -> None:
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            src = tmp_dir / "source.mp4"
+            src.write_bytes(b"fake")
+            hardlink = tmp_dir / "hardlink.mp4"
+            os.link(src, hardlink)
+            symlink = tmp_dir / "symlink.mp4"
+            os.symlink(src, symlink)
+
+            with self.assertRaises(ValueError):
+                _lib.validate_output_not_source(src, hardlink)
+            with self.assertRaises(ValueError):
+                _lib.validate_output_not_source(src, symlink)
+
+    def test_build_caption_timeline_zero_cumulative_drift_across_short_gaps(self) -> None:
+        # 100 cues separated by 8ms gaps (<10ms min_gap): total elapsed time must not drift.
+        cues = []
+        t = 0.0
+        for idx in range(100):
+            start = round(t, 6)
+            end = round(t + 0.5, 6)
+            cues.append({"start": start, "end": end, "text": f"word {idx}"})
+            t = end + 0.008
+        output_duration = cues[-1]["end"]
+        entries, _gaps = _lib.build_caption_timeline(cues, output_duration)
+        total_elapsed = sum(float(e["duration"]) for e in entries)
+        self.assertAlmostEqual(total_elapsed, output_duration, places=5)
+        self.assertAlmostEqual(entries[-1]["end"], output_duration, places=5)
+
+    def test_compute_edl_hash_changes_when_edl_changes(self) -> None:
+        edl_a = {"title": {"text": "First"}, "segments": [{"start": 0.0, "end": 5.0}]}
+        edl_b = {"title": {"text": "Second"}, "segments": [{"start": 0.0, "end": 5.0}]}
+        self.assertNotEqual(_lib.compute_edl_hash(edl_a), _lib.compute_edl_hash(edl_b))
+        self.assertEqual(_lib.compute_edl_hash(edl_a), _lib.compute_edl_hash(dict(edl_a)))
+
 
 if __name__ == "__main__":
     unittest.main()

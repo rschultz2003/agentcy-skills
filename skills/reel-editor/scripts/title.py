@@ -17,6 +17,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _lib import (  # noqa: E402
     TARGET_HEIGHT,
     TARGET_WIDTH,
+    compute_edl_hash,
     read_json,
     resolve_font,
     validate_output_not_source,
@@ -131,6 +132,7 @@ def prepare_title_spec(
 
     if not enabled or not text:
         spec = {
+            "edl_hash": compute_edl_hash(edl),
             "enabled": False,
             "text": "",
             "start": 0.0,
@@ -145,6 +147,7 @@ def prepare_title_spec(
     png_path = work_dir / "title.png"
     rendered = render_title_png(text, png_path, font_path=font_path)
     spec = {
+        "edl_hash": compute_edl_hash(edl),
         "enabled": True,
         "text": text,
         "start": float(title_cfg.get("start", 0.0)),

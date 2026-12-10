@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _lib import probe_video, write_json  # noqa: E402
+from _lib import probe_video, validate_output_not_inputs, write_json  # noqa: E402
 
 
 def extract_mono_wav(video_path: Path, dest_wav: Path) -> None:
@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     video = args.video.expanduser().resolve()
     if not video.is_file():
         raise SystemExit(f"Video file not found: {video}")
+    validate_output_not_inputs([video], args.out)
 
     payload = transcribe_video(video, model_name=args.model, language=args.language)
     out_path = write_json(args.out, payload)
