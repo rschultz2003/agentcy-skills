@@ -10,10 +10,10 @@
 # Declare steps at the top level only (not in a pipeline or subshell).
 
 step "ruff lint" bash scripts/run_ruff.sh
-step "unit and hygiene tests" python3 -m unittest discover -s tests -v
+step "unit and hygiene tests" python3 -B -m unittest discover -s tests -t . -p "test_*.py" -v
 
-if [ -f tests/test_pipeline.py ]; then
-  soft "synthetic pipeline test" python3 -m unittest tests/test_pipeline.py -v
+if [ -f tests/pipeline/e2e_pipeline.py ]; then
+  soft "synthetic pipeline test" python3 -B -m unittest tests/pipeline/e2e_pipeline.py -v
 else
   skip "synthetic pipeline test" "pipeline tests not added yet"
 fi

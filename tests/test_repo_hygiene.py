@@ -40,15 +40,40 @@ BANNED_CLAIM_PHRASES = (
     "guaranteed",
 )
 
-BANNED_CLAIM_PATTERNS = tuple(
+BANNED_CLAIM_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    *(
+        (
+            phrase,
+            re.compile(
+                r"\b" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"\b",
+                re.IGNORECASE,
+            ),
+        )
+        for phrase in BANNED_CLAIM_PHRASES
+    ),
     (
-        phrase,
+        "causal viral claim",
         re.compile(
-            r"\b" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"\b",
+            r"\b(?:"
+            r"(?:makes?|causes?|forces?)\s+(?:a\s+|any\s+|your\s+|this\s+|the\s+)?videos?\s+(?:to\s+)?go\s+viral"
+            r"|will\s+make\s+(?:it|your\s+video|a\s+video)\s+go\s+viral"
+            r"|turns?\s+(?:any\s+|your\s+)?videos?\s+viral"
+            r")\b",
             re.IGNORECASE,
         ),
-    )
-    for phrase in BANNED_CLAIM_PHRASES
+    ),
+    (
+        "percentage uplift claim",
+        re.compile(
+            r"\b(?:"
+            r"(?:increases?|boosts?|lifts?|raises?|improves?|grows?)\s+"
+            r"(?:your\s+|video\s+)?(?:views|reach|retention|engagement|watch\s+time)\s+by\s+\d+(?:\.\d+)?%"
+            r"|\d+(?:\.\d+)?%\s+(?:more|higher|greater|extra)\s+"
+            r"(?:views|reach|retention|engagement|watch\s+time)\b"
+            r")",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 BANNED_CLAIMS_ALLOWLIST = frozenset(
@@ -61,8 +86,12 @@ BANNED_CLAIMS_ALLOWLIST = frozenset(
 
 VENDOR_MODEL_PATTERN = re.compile(
     r"\b(?:"
-    r"claude|anthropic|openai|chatgpt|codex|cursor|grok|gemini|"
-    r"gpt-\d\w*|sonnet|opus|haiku|elevenlabs|higgsfield"
+    r"claude|anthropic|openai|chatgpt|codex|grok|gemini|"
+    r"gpt-\d\w*|sonnet|haiku|elevenlabs|higgsfield|"
+    r"github\s+copilot|copilot|windsurf|aider|cline|"
+    r"cursor\s+(?:ide|editor|agent|app|rules)"
+    r"|(?:in|with|using|for)\s+cursor\b"
+    r"|opus\s+\d(?:\.\d+)?"
     r")\b",
     re.IGNORECASE,
 )
@@ -104,24 +133,58 @@ def read_utf8_text(path: Path) -> str | None:
         return None
 
 
+_YAML_NON_STRING_SCALAR_RE = re.compile(
+    r"^(?:"
+    r"true|false|yes|no|on|off|null|~"
+    r"|[+-]?(?:0|[1-9][0-9]*)"
+    r"|[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    r"|[+-]?(?:\.inf|\.nan)"
+    r"|0x[0-9a-fA-F]+|0o[0-7]+"
+    r")$",
+    re.IGNORECASE,
+)
+
+_DOUBLE_QUOTE_SIMPLE_ESCAPES = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "t": "\t",
+    "n": "\n",
+    "v": "\v",
+    "f": "\f",
+    "r": "\r",
+    "e": "\x1b",
+    " ": " ",
+    '"': '"',
+    "/": "/",
+    "\\": "\\",
+}
+
+
 def _parse_double_quoted_scalar(raw: str) -> str:
-    """Parse a single-line YAML double-quoted scalar."""
+    """Parse a single-line YAML double-quoted scalar with strict escape validation."""
     chars: list[str] = []
     idx = 1
     length = len(raw)
-    escaped = False
     while idx < length:
         ch = raw[idx]
-        if escaped:
-            escape_map = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
-            chars.append(escape_map.get(ch, ch))
-            escaped = False
-            idx += 1
-            continue
         if ch == "\\":
-            escaped = True
-            idx += 1
-            continue
+            if idx + 1 >= length:
+                raise ValueError(f"Trailing backslash in double-quoted scalar: {raw!r}")
+            esc = raw[idx + 1]
+            if esc in _DOUBLE_QUOTE_SIMPLE_ESCAPES:
+                chars.append(_DOUBLE_QUOTE_SIMPLE_ESCAPES[esc])
+                idx += 2
+                continue
+            if esc in ("x", "u", "U"):
+                hex_len = {"x": 2, "u": 4, "U": 8}[esc]
+                hex_part = raw[idx + 2 : idx + 2 + hex_len]
+                if len(hex_part) != hex_len or not re.fullmatch(r"[0-9a-fA-F]+", hex_part):
+                    raise ValueError(f"Invalid hex escape '\\{esc}{hex_part}' in scalar: {raw!r}")
+                chars.append(chr(int(hex_part, 16)))
+                idx += 2 + hex_len
+                continue
+            raise ValueError(f"Invalid escape sequence '\\{esc}' in double-quoted scalar: {raw!r}")
         if ch == '"':
             trailing = raw[idx + 1 :].strip()
             if trailing and not trailing.startswith("#"):
@@ -154,7 +217,9 @@ def _parse_single_quoted_scalar(raw: str) -> str:
 
 
 def _strip_plain_inline_comment(value: str) -> str:
-    """Strip a YAML inline comment preceded by whitespace from a plain scalar."""
+    """Strip a YAML comment at start of value or preceded by whitespace from a plain scalar."""
+    if value.startswith("#"):
+        return ""
     match = re.search(r"\s+#", value)
     if match:
         return value[: match.start()].rstrip()
@@ -247,7 +312,7 @@ def parse_skill_frontmatter(content: str) -> dict[str, str]:
                 result[key] = "\n".join(collected)
             continue
 
-        if raw_val == "":
+        if raw_val == "" or raw_val.startswith("#"):
             peek = idx
             while peek < total and not fm_lines[peek].strip():
                 peek += 1
@@ -307,6 +372,10 @@ def parse_skill_frontmatter(content: str) -> dict[str, str]:
         if _PLAIN_SCALAR_COLON_RE.search(joined):
             raise ValueError(
                 f"Unquoted ': ' in plain scalar for key {key!r}; quote the value if intended"
+            )
+        if _YAML_NON_STRING_SCALAR_RE.match(joined):
+            raise ValueError(
+                f"Frontmatter key {key!r} must be a string scalar, not YAML literal {joined!r}"
             )
         result[key] = joined
 
@@ -372,6 +441,11 @@ def validate_skill_markdown(content: str, expected_name: str) -> list[str]:
     return errors
 
 
+def find_banned_claims(text: str) -> list[str]:
+    """Return labels of banned claim patterns matched in text."""
+    return [label for label, pattern in BANNED_CLAIM_REGEXES if pattern.search(text)]
+
+
 def find_vendor_model_matches(text: str) -> list[str]:
     """Return all vendor or model name matches found in text."""
     return [match.group(0) for match in VENDOR_MODEL_PATTERN.finditer(text)]
@@ -421,9 +495,9 @@ class TestRepoHygiene(unittest.TestCase):
             "Unicode em dash (U+2014) found in tracked files:\n" + "\n".join(violations),
         )
 
-    def test_no_em_dashes_in_recent_commit_messages(self) -> None:
+    def test_no_em_dashes_in_commit_messages(self) -> None:
         result = subprocess.run(
-            ["git", "log", "-n", "20", "--format=%B"],
+            ["git", "log", "--format=%B"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
@@ -433,7 +507,7 @@ class TestRepoHygiene(unittest.TestCase):
         self.assertNotIn(
             EM_DASH,
             result.stdout,
-            "Unicode em dash (U+2014) found in recent commit messages",
+            "Unicode em dash (U+2014) found in git commit messages",
         )
 
     def test_no_banned_claim_phrases_in_tracked_files(self) -> None:
@@ -444,9 +518,8 @@ class TestRepoHygiene(unittest.TestCase):
             text = read_utf8_text(REPO_ROOT / rel_path)
             if text is None:
                 continue
-            for phrase, pattern in BANNED_CLAIM_PATTERNS:
-                if pattern.search(text):
-                    violations.append(f"{rel_path}: matched banned phrase {phrase!r}")
+            for label in find_banned_claims(text):
+                violations.append(f"{rel_path}: matched banned claim {label!r}")
         self.assertEqual(
             violations,
             [],
@@ -454,18 +527,27 @@ class TestRepoHygiene(unittest.TestCase):
         )
 
     def test_skill_markdown_contracts(self) -> None:
-        skills_dir = REPO_ROOT / "skills"
-        if not skills_dir.is_dir():
+        tracked = git_tracked_files()
+        skill_dirs = sorted(
+            {
+                PurePosixPath(rel).parts[1]
+                for rel in tracked
+                if len(PurePosixPath(rel).parts) >= 3 and PurePosixPath(rel).parts[0] == "skills"
+            }
+        )
+        if not skill_dirs:
             return
 
-        skill_files = sorted(skills_dir.glob("*/SKILL.md"))
         violations: list[str] = []
-        for skill_md in skill_files:
-            expected_name = skill_md.parent.name
+        for skill_name in skill_dirs:
+            skill_md = REPO_ROOT / "skills" / skill_name / "SKILL.md"
+            rel = f"skills/{skill_name}/SKILL.md"
+            if not skill_md.is_file():
+                violations.append(f"{rel}: missing required SKILL.md manifest")
+                continue
             content = skill_md.read_text(encoding="utf-8")
-            errors = validate_skill_markdown(content, expected_name)
+            errors = validate_skill_markdown(content, skill_name)
             for error in errors:
-                rel = skill_md.relative_to(REPO_ROOT).as_posix()
                 violations.append(f"{rel}: {error}")
 
         self.assertEqual(
@@ -552,7 +634,7 @@ class TestSkillFrontmatterParser(unittest.TestCase):
             "---\n"
             "name: hook-writer\n"
             "description: Single sentence.\n"
-            "version: 1.0\n"
+            "argument-hint: topic\n"
             "---\n"
         )
         errors = validate_skill_markdown(content, "hook-writer")
@@ -630,6 +712,10 @@ class TestSkillFrontmatterParser(unittest.TestCase):
     def test_malformed_frontmatter_values_rejected(self) -> None:
         cases = [
             "---\nname: hook-writer\ndescription: \"unclosed quote\n---\n",
+            "---\nname: hook-writer\ndescription: \"bad \\q escape\"\n---\n",
+            "---\nname: hook-writer\ndescription: # TODO\n---\n",
+            "---\nname: hook-writer\ndescription: false\n---\n",
+            "---\nname: hook-writer\ndescription: 123\n---\n",
             "---\nname: hook-writer\ndescription: [a, b]\n---\n",
             "---\nname: hook-writer\ndescription:\n  - item\n---\n",
             "---\nnot a valid line\n---\n",
@@ -638,13 +724,29 @@ class TestSkillFrontmatterParser(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertTrue(validate_skill_markdown(case, "hook-writer"))
 
+    def test_banned_claims_matcher(self) -> None:
+        self.assertTrue(find_banned_claims("This edit makes your video go viral."))
+        self.assertTrue(find_banned_claims("This edit increases views by 30%."))
+        self.assertTrue(find_banned_claims("Get 25% more retention automatically."))
+        self.assertEqual(
+            find_banned_claims(
+                "69 of 81 videos (85%) had on-screen text in the first second; "
+                "no edit separated hits from ordinary videos."
+            ),
+            [],
+        )
+
     def test_vendor_model_matcher(self) -> None:
         self.assertEqual(
-            find_vendor_model_matches("Use Claude, GPT-4o, Gemini, and ElevenLabs."),
-            ["Claude", "GPT-4o", "Gemini", "ElevenLabs"],
+            find_vendor_model_matches(
+                "Use Claude, GPT-4o, Gemini, GitHub Copilot, Opus 5.5, and ElevenLabs in Cursor."
+            ),
+            ["Claude", "GPT-4o", "Gemini", "GitHub Copilot", "Opus 5.5", "ElevenLabs", "in Cursor"],
         )
         self.assertEqual(
-            find_vendor_model_matches("Encode audio with libopus and aac at 48kHz."),
+            find_vendor_model_matches(
+                "Move the cursor to the cut point and encode audio with Opus or libopus at 48kHz."
+            ),
             [],
         )
 
