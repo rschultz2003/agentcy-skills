@@ -18,6 +18,7 @@ COMMITTED_VIRAL_CSV = REPO_ROOT / "research" / "viral_videos.csv"
 COMMITTED_RECOUNT_JSON = REPO_ROOT / "research" / "recount.json"
 COMMITTED_FINDINGS_MD = REPO_ROOT / "research" / "findings.md"
 COMMITTED_HIT_VS_ORDINARY_MD = REPO_ROOT / "research" / "hit_vs_ordinary.md"
+COMMITTED_README_MD = REPO_ROOT / "README.md"
 
 
 def _load_recount_module():
@@ -567,10 +568,24 @@ class TestCommittedResearchArtifacts(unittest.TestCase):
         self.assertEqual(len(rows), 81)
 
     def test_committed_recount_check_passes_byte_for_byte(self) -> None:
+        self.assertTrue(COMMITTED_README_MD.is_file(), "README.md must exist at repository root")
+        readme_text = COMMITTED_README_MD.read_text(encoding="utf-8")
+        for block_name in sorted(recount.README_BLOCK_RENDERERS):
+            self.assertIn(
+                f"<!-- BEGIN:{block_name} -->",
+                readme_text,
+                f"README.md missing marked recount block {block_name}",
+            )
+            self.assertIn(
+                f"<!-- END:{block_name} -->",
+                readme_text,
+                f"README.md missing closing marker for recount block {block_name}",
+            )
         errors = recount.check_committed_outputs(
             viral_csv=COMMITTED_VIRAL_CSV,
             recount_json_path=COMMITTED_RECOUNT_JSON,
             findings_md_path=COMMITTED_FINDINGS_MD,
+            readme_path=COMMITTED_README_MD,
         )
         self.assertEqual(errors, [], "\n".join(errors))
         self.assertEqual(recount.main(["--check"]), 0)
