@@ -1067,9 +1067,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         readme_to_check = args.readme_path
-        if readme_to_check is None and DEFAULT_README_MD.is_file():
-            if "<!-- BEGIN:RECOUNT_" in DEFAULT_README_MD.read_text(encoding="utf-8"):
-                readme_to_check = DEFAULT_README_MD
+        is_default_repo_check = (
+            args.viral.resolve() == DEFAULT_VIRAL_CSV.resolve()
+            and args.json_path.resolve() == DEFAULT_RECOUNT_JSON.resolve()
+            and args.findings_path.resolve() == DEFAULT_FINDINGS_MD.resolve()
+        )
+        if readme_to_check is None and is_default_repo_check and DEFAULT_README_MD.is_file():
+            readme_to_check = DEFAULT_README_MD
         errors = check_committed_outputs(
             viral_csv=args.viral,
             recount_json_path=args.json_path,

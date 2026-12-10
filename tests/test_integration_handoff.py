@@ -77,12 +77,19 @@ def _build_synthetic_transcript(
 
 
 class TestHookWriterToReelEditorHandoff(unittest.TestCase):
-    def test_all_three_example_handoffs_validate_and_feed_plan_edit(self) -> None:
+    def test_example_handoffs_validate_and_feed_plan_edit(self) -> None:
         example_files = sorted(HOOK_EXAMPLES_DIR.glob("*.md"))
+        required_examples = {
+            "01-software-engineering.md",
+            "02-personal-finance.md",
+            "03-home-cooking.md",
+        }
+        discovered_names = {path.name for path in example_files}
+        missing = sorted(required_examples - discovered_names)
         self.assertEqual(
-            len(example_files),
-            3,
-            f"Expected 3 hook-writer examples in {HOOK_EXAMPLES_DIR}, found {example_files}",
+            missing,
+            [],
+            f"Missing required hook-writer examples in {HOOK_EXAMPLES_DIR}: {missing}",
         )
 
         with tempfile.TemporaryDirectory() as tmp:
