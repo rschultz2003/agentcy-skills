@@ -28,11 +28,12 @@ Is it unmistakably aimed at a stated viewer and a real problem or interest they 
 - **5**: Directly signals who this is for ("you", their role, or their exact recurring problem) in plain terms.
 
 ### 4. Speakable under 3 seconds
-Can a speaker say the hook naturally in under 3 seconds (12 words or fewer) with zero delay?
+Can a speaker say the hook naturally in under 3 seconds (12 written words or fewer) with zero delay? Assess the spoken line separately from the written word cap: numbers, dollar amounts, and abbreviations (`$14,800`, `38ms`, `EXPLAIN ANALYZE`) expand into multiple spoken words and add syllables.
 
-- **1**: Over 15 words, tangled clauses, jargon, or starts with throat-clearing ("Hey guys, today I want to talk about...").
-- **3**: 13 to 14 words or slightly stiff wording that takes effort to say smoothly on camera.
-- **5**: 12 words or fewer, natural spoken rhythm, lands the topic immediately with zero warm-up.
+- **1**: Over 15 written words, or over 3.5 seconds when read aloud because of tangled clauses, expanded numbers, jargon, or throat-clearing ("Hey guys, today I want to talk about...").
+- **3**: 13 to 15 written words, or 12 words or fewer whose expanded numbers or phrasing push spoken delivery slightly past 3 seconds.
+- **4**: 12 written words or fewer, smooth spoken delivery around 3 seconds (for example, contains one expanded number or technical term that adds a beat).
+- **5**: 12 written words or fewer, effortless natural cadence comfortably under 3 seconds, lands the topic immediately with zero warm-up.
 
 ### 5. Payoff integrity
 Can the video's actual content genuinely deliver on what the hook promises?

@@ -36,7 +36,7 @@ Using `references/hook-types.md` (81 videos overall; 25 small accounts):
 
 ---
 
-## Step 3: Five options across 4 hook types (<= 12 words each)
+## Step 3: Five options across 5 hook types (<= 12 words each)
 
 First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 small-account videos. Every option below pairs a spoken line of 12 words or fewer with a matching first-second on-screen title.
 
@@ -64,11 +64,13 @@ First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 sma
 
 | Option | Type | Words | Specificity | Curiosity gap | Audience relevance | Speakable (<3s) | Payoff integrity | Total (/25) | Status |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1. "One missing index cut our API from four seconds to 38ms." | Number or result | 11 | 5 | 5 | 5 | 5 | 5 | 25 | PASS |
-| 2. "Stop upgrading your database server before you run EXPLAIN ANALYZE." | Contrarian take | 10 | 4 | 4 | 5 | 5 | 5 | 23 | PASS |
+| 1. "One missing index cut our API from four seconds to 38ms." | Number or result | 11 | 5 | 5 | 5 | 4 | 5 | 24 | PASS |
+| 2. "Stop upgrading your database server before you run EXPLAIN ANALYZE." | Contrarian take | 10 | 4 | 4 | 5 | 4 | 5 | 22 | PASS |
 | 3. "Why did our checkout page scan 1.8 million rows every load?" | Question | 11 | 5 | 5 | 4 | 4 | 5 | 23 | PASS |
 | 4. "I almost spent eighty dollars monthly to fix one index." | Story open | 10 | 4 | 4 | 4 | 4 | 5 | 21 | PASS |
 | 5. "Two separate column indexes can still make your query crawl." | Bold claim | 10 | 4 | 4 | 5 | 5 | 5 | 23 | PASS |
+
+Note on spoken pacing: Options 1, 2, and 3 score 4 rather than 5 on `Speakable (<3s)` because `38ms`, `EXPLAIN ANALYZE`, and `1.8 million` expand into extra spoken syllables when read aloud, though all stay near or under 3 seconds.
 
 **Recommendation: Option 1 ("One missing index cut our API from four seconds to 38ms.")**
 

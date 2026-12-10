@@ -32,10 +32,11 @@ Using `references/hook-types.md` (81 videos overall; 25 small accounts):
 | Body line 1 ("My first year freelancing, I got hit with a $14,800 tax bill...") | Story open | 17 of 81 / 6 of 25 | Strong emotional stake and exact dollar amount |
 | Body line 2 ("Nobody withholds taxes from a client invoice...") | Contrarian take | 8 of 81 / 1 of 25 | Simple framing for W-2 workers turning freelance |
 | Body line 3 ("Move 30 percent into a separate Taxes account") | Number or result | 7 of 81 / 4 of 25 | Clear 30% rule with immediate utility |
+| Body line 4 ("You don't owe less tax, you just stop paying it out of panic.") | Contrarian take | 8 of 81 / 1 of 25 | Honest constraint; stronger as a closing payoff line than an opening |
 
 ---
 
-## Step 3: Five options across 4 hook types (<= 12 words each)
+## Step 3: Five options across 5 hook types (<= 12 words each)
 
 First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 small-account videos. Every option below pairs a spoken line of 12 words or fewer with a matching first-second on-screen title. Option 5 is included as a common bait framing to test the hard-fail rule.
 
@@ -63,13 +64,13 @@ First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 sma
 
 | Option | Type | Words | Specificity | Curiosity gap | Audience relevance | Speakable (<3s) | Payoff integrity | Total (/25) | Status |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1. "My first year freelancing ended with a $14,800 surprise tax bill." | Story open | 11 | 5 | 5 | 5 | 5 | 5 | 25 | PASS |
+| 1. "My first year freelancing ended with a $14,800 surprise tax bill." | Story open | 11 | 5 | 5 | 5 | 4 | 5 | 24 | PASS |
 | 2. "How much of every freelance invoice should go straight to taxes?" | Question | 11 | 4 | 5 | 5 | 5 | 5 | 24 | PASS |
 | 3. "Move 30 percent of every client payment before you spend anything." | Number or result | 11 | 5 | 3 | 5 | 5 | 5 | 23 | PASS |
 | 4. "That money in your freelance checking account is not all yours." | Contrarian take | 11 | 4 | 4 | 5 | 5 | 5 | 23 | PASS |
 | 5. "This one tax loophole wipes out your freelance tax bill." | Bold claim | 10 | 3 | 5 | 5 | 5 | 1 | 19 | FAIL (bait / unsupported payoff) |
 
-Option 5 automatically fails because the script explicitly does not reduce anyone's tax bill; it teaches cash-flow setting aside, not a tax loophole. Under the hard-fail rule, bait hooks are rejected regardless of score.
+Option 1 scores 4 on `Speakable (<3s)` because `$14,800` expands to "fourteen thousand eight hundred dollar" when spoken aloud, tying Option 2 at 24/25; under the tie-breaker in `references/rubric.md`, both tie on Payoff integrity (5), and Option 1 wins on Specificity (5 vs 4). Option 5 automatically fails because the script explicitly does not reduce anyone's tax bill; it teaches cash-flow setting aside, not a tax loophole. Under the hard-fail rule, bait hooks are rejected regardless of score.
 
 **Recommendation: Option 1 ("My first year freelancing ended with a $14,800 surprise tax bill.")**
 

@@ -99,18 +99,25 @@ Finish every run with a compact JSON block that can be saved (for example as `ho
 - When editing an existing clip from a transcript, set `hook_line` to the exact spoken phrase in the transcript if you want `reel-editor` to move that segment to the front.
 - When preparing a new recording from a topic or draft script, set `hook_line` to the exact opening line to say first on camera.
 
-## Output checklist
+## Output check (mechanical verification)
 
-Before returning your answer, verify every item:
+Save your markdown output (or the JSON handoff block as `hook.json`) and run the bundled checker so word caps, option counts, hook-type coverage, and JSON syntax are verified mechanically:
 
-- Candidate openings listed (if transcript or draft script) and classified into the 6 observed types.
-- Exactly 5 options spanning at least 3 hook types, every spoken line at 12 words or fewer.
-- Every option paired with a matching first-second on-screen title.
-- Rubric table labelled `heuristic, not measured`, with any bait or unsupported hook marked `FAIL` and excluded.
+```bash
+python3 scripts/check_hooks.py output.md
+python3 scripts/check_hooks.py --handoff hook.json
+```
+
+Before returning your answer, confirm `check_hooks.py` prints `OK` and verify the editorial checks:
+
+- Every candidate line listed in Step 1 is classified in Step 2.
+- Rubric table is labelled `heuristic, not measured`, with any bait or unsupported hook marked `FAIL` and excluded.
+- Spoken cadence is checked out loud separately from the 12-word written cap (numbers and abbreviations expand when spoken).
 - One clear winner, one payoff ending citing the ending counts, and one valid JSON handoff block.
 
 ## References and worked examples
 
+- [scripts/check_hooks.py](scripts/check_hooks.py): mechanical validator for option count, hook types, word cap, and handoff JSON.
 - [references/hook-types.md](references/hook-types.md): definitions, counts, and 3 to 5 dataset examples per hook type.
 - [references/rubric.md](references/rubric.md): 5-criterion scoring rubric, hard-fail rule, and hook-killer checklist (heuristic, not measured).
 - [references/examples.md](references/examples.md): real <=12-word hook lines from the 81-video dataset with creator handles and URLs.
