@@ -1,0 +1,44 @@
+name: Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  Check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lint and test dependencies
+        run: python -m pip install --upgrade pip && pip install ruff pytest
+      - name: Lint with ruff
+        run: ruff check .
+      - name: Run unit and hygiene tests
+        run: pytest -v --ignore=tests/pipeline
+
+  Pipeline:
+    name: Pipeline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install media and speech system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+      - name: Install pipeline Python dependencies
+        run: python -m pip install --upgrade pip && pip install pillow faster-whisper pytest
+      - name: Run synthetic pipeline tests
+        run: |
+          if [ -f tests/pipeline/e2e_pipeline.py ]; then
+            pytest -v tests/pipeline/e2e_pipeline.py
+          else
+            echo "Skipping pipeline tests: tests/pipeline/e2e_pipeline.py does not exist yet."
+          fi
