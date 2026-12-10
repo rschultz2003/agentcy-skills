@@ -1,0 +1,561 @@
+{
+  "rules": {
+    "small_account": "follower_count < 50000 (int)",
+    "big_account": "follower_count >= 50000 (int)",
+    "on_screen_text_in_first_second": "exact match: value.strip().lower() == \"yes\"",
+    "captions_present": "value.strip().lower() not in (\"\", \"none\", \"unknown\")",
+    "b_roll_or_overlays_present": "non-empty value, not \"unknown\", and not starting with \"no\" (case-insensitive); captures explicit \"yes...\" rows plus descriptive positive rows",
+    "duration_quartiles": "statistics.quantiles(values, n=4, method=\"inclusive\")",
+    "duration_under_60": "duration_seconds < 60 (strictly under 60 seconds)",
+    "zooms_or_punch_ins_present": "value.strip().lower().startswith(\"yes\")",
+    "ending_categories": "non-exclusive case-insensitive substring checks: punchline_or_emotional (\"punchline\" or \"emotional\"), cta (\"cta\"), hard_cut (\"hard cut\"); overlaps are reported explicitly",
+    "format_normalization": "strip trailing \" (new)\" suffix when present",
+    "anonymized_creator_ordering": "sorted deterministically by (-ordinary_count, -same_format_count, hit_length_position) so ordering depends only on published aggregate fields and leaks no CSV, follower, or handle identity"
+  },
+  "hits": {
+    "total_rows": 81,
+    "platforms": {
+      "Instagram": 46,
+      "X": 35
+    },
+    "small_accounts": {
+      "threshold_lt": 50000,
+      "video_count": 25,
+      "unique_creators": 23,
+      "platforms": {
+        "Instagram": 22,
+        "X": 3
+      },
+      "median_views_to_followers_multiple": 14.28
+    },
+    "big_accounts": {
+      "threshold_ge": 50000,
+      "video_count": 56,
+      "unique_creators": 40
+    },
+    "on_screen_text_in_first_second": {
+      "all_yes": 69,
+      "small_yes": 25
+    },
+    "captions": {
+      "all": {
+        "present": 64,
+        "standard": 43,
+        "word_by_word_highlight": 21,
+        "none": 17
+      },
+      "small": {
+        "present": 24,
+        "standard": 16,
+        "word_by_word_highlight": 8,
+        "none": 1
+      },
+      "none_by_account_size": {
+        "big_accounts_ge_50k": 16,
+        "small_accounts_lt_50k": 1
+      }
+    },
+    "b_roll_or_overlays": {
+      "all": {
+        "present": 57,
+        "explicit_yes_prefix": 53,
+        "descriptive_positive": 4,
+        "absent": 24
+      },
+      "small": {
+        "present": 21,
+        "explicit_yes_prefix": 21,
+        "descriptive_positive": 0,
+        "absent": 4
+      }
+    },
+    "pace": {
+      "all": {
+        "slow": 44,
+        "medium": 31,
+        "fast": 6
+      },
+      "small": {
+        "slow": 13,
+        "medium": 10,
+        "fast": 2
+      }
+    },
+    "duration_seconds": {
+      "all": {
+        "count": 81,
+        "min": 22,
+        "q1": 45.0,
+        "median": 65.0,
+        "q2": 65.0,
+        "q3": 93.0,
+        "max": 171,
+        "under_60": 35
+      },
+      "small": {
+        "count": 25,
+        "min": 22,
+        "q1": 46.0,
+        "median": 59.0,
+        "q2": 59.0,
+        "q3": 76.0,
+        "max": 109,
+        "under_60": 13
+      }
+    },
+    "zooms_or_punch_ins": {
+      "all_yes": 30,
+      "small_yes": 9
+    },
+    "ending": {
+      "all": {
+        "punchline_or_emotional": 31,
+        "cta": 18,
+        "hard_cut": 17,
+        "overlap_punchline_or_emotional_and_cta": 1,
+        "overlap_punchline_or_emotional_and_hard_cut": 0,
+        "overlap_cta_and_hard_cut": 0,
+        "overlap_all_three": 0,
+        "matched_any_top_three": 65,
+        "other": 16
+      },
+      "small": {
+        "punchline_or_emotional": 9,
+        "cta": 6,
+        "hard_cut": 6,
+        "overlap_punchline_or_emotional_and_cta": 0,
+        "overlap_punchline_or_emotional_and_hard_cut": 0,
+        "overlap_cta_and_hard_cut": 0,
+        "overlap_all_three": 0,
+        "matched_any_top_three": 21,
+        "other": 4
+      }
+    },
+    "hook_type": {
+      "all": {
+        "question": 21,
+        "story open": 17,
+        "bold claim": 15,
+        "visual surprise": 13,
+        "contrarian take": 8,
+        "number or result": 7
+      },
+      "small": {
+        "question": 8,
+        "story open": 6,
+        "bold claim": 4,
+        "visual surprise": 2,
+        "contrarian take": 1,
+        "number or result": 4
+      }
+    },
+    "format": {
+      "all": {
+        "Podcast or interview clip": 18,
+        "Talking head": 14,
+        "Voiceover over b-roll": 10,
+        "Handheld vlog, selfie or POV": 7,
+        "Street interview": 6,
+        "Green screen over images or a website": 5,
+        "Hands-on demo with voiceover": 4,
+        "Live stage talk or Q and A": 4,
+        "Screen demo with voiceover": 3,
+        "Split-screen talking head over product footage": 3,
+        "On-location interview": 2,
+        "Walking and talking": 2,
+        "Fly-on-the-wall candid": 1,
+        "Reposted clip in a quote-card frame": 1,
+        "Scripted skit": 1
+      },
+      "small": {
+        "Green screen over images or a website": 5,
+        "Street interview": 4,
+        "Voiceover over b-roll": 4,
+        "Talking head": 3,
+        "Handheld vlog, selfie or POV": 2,
+        "Screen demo with voiceover": 2,
+        "Split-screen talking head over product footage": 2,
+        "On-location interview": 1,
+        "Reposted clip in a quote-card frame": 1,
+        "Walking and talking": 1
+      },
+      "small_account_top_cluster": {
+        "formats": [
+          {
+            "format": "Green screen over images or a website",
+            "count": 5
+          },
+          {
+            "format": "Street interview",
+            "count": 4
+          },
+          {
+            "format": "Voiceover over b-roll",
+            "count": 4
+          }
+        ],
+        "total": 13,
+        "of_small_accounts": 25
+      },
+      "formats_ge_5": [
+        {
+          "format": "Podcast or interview clip",
+          "count": 18,
+          "small_account_count": 0,
+          "median_duration_seconds": 60.0,
+          "captions_present": 17,
+          "captions_standard": 8,
+          "captions_word_by_word_highlight": 9,
+          "b_roll_or_overlays_present": 6,
+          "hook_types": {
+            "question": 7,
+            "contrarian take": 4,
+            "story open": 3,
+            "visual surprise": 2,
+            "bold claim": 1,
+            "number or result": 1
+          },
+          "endings": {
+            "punchline_or_emotional": 9,
+            "cta": 3,
+            "hard_cut": 3
+          }
+        },
+        {
+          "format": "Talking head",
+          "count": 14,
+          "small_account_count": 3,
+          "median_duration_seconds": 63.5,
+          "captions_present": 10,
+          "captions_standard": 5,
+          "captions_word_by_word_highlight": 5,
+          "b_roll_or_overlays_present": 10,
+          "hook_types": {
+            "bold claim": 6,
+            "question": 3,
+            "contrarian take": 2,
+            "story open": 2,
+            "number or result": 1
+          },
+          "endings": {
+            "punchline_or_emotional": 6,
+            "cta": 5,
+            "hard_cut": 2
+          }
+        },
+        {
+          "format": "Voiceover over b-roll",
+          "count": 10,
+          "small_account_count": 4,
+          "median_duration_seconds": 75.0,
+          "captions_present": 6,
+          "captions_standard": 5,
+          "captions_word_by_word_highlight": 1,
+          "b_roll_or_overlays_present": 10,
+          "hook_types": {
+            "bold claim": 3,
+            "question": 2,
+            "visual surprise": 2,
+            "contrarian take": 1,
+            "number or result": 1,
+            "story open": 1
+          },
+          "endings": {
+            "punchline_or_emotional": 2,
+            "cta": 3,
+            "hard_cut": 1
+          }
+        },
+        {
+          "format": "Handheld vlog, selfie or POV",
+          "count": 7,
+          "small_account_count": 2,
+          "median_duration_seconds": 83.0,
+          "captions_present": 5,
+          "captions_standard": 3,
+          "captions_word_by_word_highlight": 2,
+          "b_roll_or_overlays_present": 5,
+          "hook_types": {
+            "story open": 4,
+            "bold claim": 1,
+            "question": 1,
+            "visual surprise": 1
+          },
+          "endings": {
+            "punchline_or_emotional": 3,
+            "cta": 0,
+            "hard_cut": 3
+          }
+        },
+        {
+          "format": "Street interview",
+          "count": 6,
+          "small_account_count": 4,
+          "median_duration_seconds": 76.5,
+          "captions_present": 6,
+          "captions_standard": 6,
+          "captions_word_by_word_highlight": 0,
+          "b_roll_or_overlays_present": 5,
+          "hook_types": {
+            "question": 5,
+            "visual surprise": 1
+          },
+          "endings": {
+            "punchline_or_emotional": 6,
+            "cta": 0,
+            "hard_cut": 0
+          }
+        },
+        {
+          "format": "Green screen over images or a website",
+          "count": 5,
+          "small_account_count": 5,
+          "median_duration_seconds": 65.0,
+          "captions_present": 5,
+          "captions_standard": 4,
+          "captions_word_by_word_highlight": 1,
+          "b_roll_or_overlays_present": 5,
+          "hook_types": {
+            "visual surprise": 2,
+            "bold claim": 1,
+            "contrarian take": 1,
+            "number or result": 1
+          },
+          "endings": {
+            "punchline_or_emotional": 0,
+            "cta": 1,
+            "hard_cut": 4
+          }
+        }
+      ],
+      "formats_lt_5": [
+        {
+          "format": "Hands-on demo with voiceover",
+          "count": 4,
+          "small_account_count": 0
+        },
+        {
+          "format": "Live stage talk or Q and A",
+          "count": 4,
+          "small_account_count": 0
+        },
+        {
+          "format": "Screen demo with voiceover",
+          "count": 3,
+          "small_account_count": 2
+        },
+        {
+          "format": "Split-screen talking head over product footage",
+          "count": 3,
+          "small_account_count": 2
+        },
+        {
+          "format": "On-location interview",
+          "count": 2,
+          "small_account_count": 1
+        },
+        {
+          "format": "Walking and talking",
+          "count": 2,
+          "small_account_count": 1
+        },
+        {
+          "format": "Fly-on-the-wall candid",
+          "count": 1,
+          "small_account_count": 0
+        },
+        {
+          "format": "Reposted clip in a quote-card frame",
+          "count": 1,
+          "small_account_count": 1
+        },
+        {
+          "format": "Scripted skit",
+          "count": 1,
+          "small_account_count": 0
+        }
+      ]
+    },
+    "niche": {
+      "all": {
+        "education": 17,
+        "AI and tech": 15,
+        "lifestyle": 15,
+        "business and founders": 11,
+        "money": 9,
+        "storytelling": 9,
+        "fitness": 5
+      },
+      "small": {
+        "business and founders": 5,
+        "education": 5,
+        "lifestyle": 5,
+        "AI and tech": 4,
+        "money": 4,
+        "storytelling": 2
+      }
+    }
+  },
+  "hit_vs_ordinary": {
+    "paired_creators": 17,
+    "ordinary_videos": 47,
+    "same_format_ordinary_videos": 33,
+    "on_screen_text_in_first_second": {
+      "hits": {
+        "yes": 17,
+        "no": 0,
+        "not_checked": 0
+      },
+      "ordinary": {
+        "yes": 20,
+        "no": 0,
+        "not_checked": 27
+      }
+    },
+    "captions": {
+      "hits": {
+        "present": 17,
+        "standard": 14,
+        "word_by_word_highlight": 3,
+        "none": 0,
+        "not_checked": 0
+      },
+      "ordinary": {
+        "present": 37,
+        "standard": 32,
+        "word_by_word_highlight": 5,
+        "none": 0,
+        "not_checked": 10
+      }
+    },
+    "b_roll_or_overlays": {
+      "hits": {
+        "present": 14,
+        "no": 3,
+        "not_checked": 0
+      },
+      "ordinary": {
+        "present": 32,
+        "no": 0,
+        "not_checked": 15
+      }
+    },
+    "hook_first_line_known_ordinary": 24,
+    "hook_type_known_ordinary": 17,
+    "length_direction": {
+      "longer_than_all_controls": 8,
+      "shorter_than_all_controls": 6,
+      "within_control_range": 3
+    },
+    "same_format_length_direction": {
+      "creators_with_same_format_control": 15,
+      "longer_than_all_controls": 8,
+      "shorter_than_all_controls": 5,
+      "within_control_range": 2
+    },
+    "anonymized_creators": [
+      {
+        "label": "Creator A",
+        "ordinary_count": 3,
+        "same_format_count": 3,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator B",
+        "ordinary_count": 3,
+        "same_format_count": 3,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator C",
+        "ordinary_count": 3,
+        "same_format_count": 3,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator D",
+        "ordinary_count": 3,
+        "same_format_count": 3,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator E",
+        "ordinary_count": 3,
+        "same_format_count": 3,
+        "hit_length_position": "shorter than all controls"
+      },
+      {
+        "label": "Creator F",
+        "ordinary_count": 3,
+        "same_format_count": 3,
+        "hit_length_position": "within control range"
+      },
+      {
+        "label": "Creator G",
+        "ordinary_count": 3,
+        "same_format_count": 2,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator H",
+        "ordinary_count": 3,
+        "same_format_count": 2,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator I",
+        "ordinary_count": 3,
+        "same_format_count": 2,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator J",
+        "ordinary_count": 3,
+        "same_format_count": 2,
+        "hit_length_position": "shorter than all controls"
+      },
+      {
+        "label": "Creator K",
+        "ordinary_count": 3,
+        "same_format_count": 2,
+        "hit_length_position": "within control range"
+      },
+      {
+        "label": "Creator L",
+        "ordinary_count": 3,
+        "same_format_count": 1,
+        "hit_length_position": "shorter than all controls"
+      },
+      {
+        "label": "Creator M",
+        "ordinary_count": 3,
+        "same_format_count": 1,
+        "hit_length_position": "within control range"
+      },
+      {
+        "label": "Creator N",
+        "ordinary_count": 3,
+        "same_format_count": 0,
+        "hit_length_position": "longer than all controls"
+      },
+      {
+        "label": "Creator O",
+        "ordinary_count": 2,
+        "same_format_count": 2,
+        "hit_length_position": "shorter than all controls"
+      },
+      {
+        "label": "Creator P",
+        "ordinary_count": 2,
+        "same_format_count": 0,
+        "hit_length_position": "shorter than all controls"
+      },
+      {
+        "label": "Creator Q",
+        "ordinary_count": 1,
+        "same_format_count": 1,
+        "hit_length_position": "shorter than all controls"
+      }
+    ]
+  }
+}

@@ -12,3 +12,4 @@ Log of architectural and operational decisions made during execution, with one l
 - **Pre-download Whisper model in `setup.py` and enforce `local_files_only=True` in `transcribe.py`**: Guarantees zero network calls at edit time while printing the exact `setup.py` command if the local model cache is missing.
 - **GitHub noreply email (`221308033+rschultz2003@users.noreply.github.com`) for repo commits**: Keeps personal email out of the public git history from the first commit.
 - **Omit vendor-specific agent files (`CLAUDE.md`) from repo root**: Keeps the public repository vendor-agnostic and documents local `scripts/verify.sh` usage in `CONTRIBUTING.md`.
+- **Defer GitHub branch protection until public launch (M4)**: GitHub Free returned HTTP 403 on branch protection while the repository is private; branch protection with the required `verify` check will be enabled immediately upon flipping the repository public in M4.
