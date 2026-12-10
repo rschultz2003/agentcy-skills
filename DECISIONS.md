@@ -1,0 +1,14 @@
+# DECISIONS
+
+Log of architectural and operational decisions made during execution, with one line of reasoning each.
+
+- **Local CI (`scripts/verify.sh` + `workflow_dispatch`-only workflow, required status `verify`)**: Owner's standing CI policy (13 Nov 2026) prohibits automatic GitHub Actions triggers across all repos; `scripts/verify.sh` runs the exact `Check` steps locally and posts the `verify` commit status, while `.github/workflows/check.yml` stays `workflow_dispatch`-only (easily reversed after publishing since Actions is free on public repos).
+- **Drop `why_it_worked` column from `research/viral_videos.csv`**: The brief permits removing or renaming it; removing it avoids publishing causal commentary that contradicts the hit-vs-ordinary finding and removes vendor names and banned words inside commentary text.
+- **Anonymize `research/hit_vs_ordinary.md` per-creator table without exact hit run times**: 19 of the 25 small-account hits have unique durations in the public `viral_videos.csv`, which would re-identify Creator A to Q; publish anonymized Creator A to Q ordered independently of CSV or follower order, showing control counts and directional position (longer than all, shorter than all, within range) rather than exact hit seconds.
+- **Pillow PNG rendering plus single-encode ffmpeg filter graph in `reel-editor`**: Standard macOS Homebrew ffmpeg builds omit `drawtext` and `libass`/`subtitles`; rendering title and caption strips as RGBA PNGs via Pillow and compositing in one `-filter_complex_script` works across all standard ffmpeg installs with no multi-generation quality loss.
+- **System font discovery with Pillow 10.1+ scalable default fallback**: Avoids bundling font binaries and font license complexity in v1; resolves `--font`, `REEL_EDITOR_FONT`, common OS sans-serif paths, `fc-match`, then `ImageFont.load_default(size=N)`, and records the resolved font in the scorecard.
+- **Mathematical word-timestamp remapping after cuts instead of re-transcription**: Keeps `reel-editor` deterministic, offline, fast, and unit-testable without running Whisper twice per clip.
+- **Static reframing with `--x-offset` and reference frame export**: `inspect_clip.py` exports sample frames so the calling agent or user can set `--x-offset` when needed; `reframe.py` uses a center-default static crop labelled "static crop, default, not measured".
+- **Pre-download Whisper model in `setup.py` and enforce `local_files_only=True` in `transcribe.py`**: Guarantees zero network calls at edit time while printing the exact `setup.py` command if the local model cache is missing.
+- **GitHub noreply email (`221308033+rschultz2003@users.noreply.github.com`) for repo commits**: Keeps personal email out of the public git history from the first commit.
+- **Omit vendor-specific agent files (`CLAUDE.md`) from repo root**: Keeps the public repository vendor-agnostic and documents local `scripts/verify.sh` usage in `CONTRIBUTING.md`.

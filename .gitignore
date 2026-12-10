@@ -1,0 +1,42 @@
+# Environment files (explicit exception for .env.example)
+.env*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Working folders for downloaded or rendered media
+work/
+tmp/
+media/
+downloads/
+renders/
+output/
+m5_tmp/
+
+# Media and binary video/audio artifacts (never commit third-party or rendered media)
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+
+# Private research files that must never enter the repository
+ordinary_videos.csv
+tiktok_controls.csv
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
