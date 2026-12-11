@@ -63,7 +63,7 @@ One paired creator also had a matching cross-posted TikTok video with 2 verified
 This section is an interpretation of the paired comparison, not a measured causal proof:
 
 - The data does not show that any edit causes virality or separates a creator's hit from their ordinary posts.
-- Packaging (first-second text, burned-in captions, and visual inserts or overlays) appears to be table stakes for small accounts: creators who broke out were already applying that baseline edit across both hits and ordinary videos.
+- Packaging (first-second text, burned-in captions, and visual inserts or overlays) appears to be table stakes for small accounts: where checked, paired creators were already applying first-second text and captions across both hits and ordinary videos, and overlays on 14 of 17 hits and 32 of 47 controls.
 - The topic, premise, and opening line remain an unmeasured hypothesis for why one post outperforms another from the same creator.
 
 For full dataset counts, see [`findings.md`](findings.md). For collection procedures and limitations, see [`METHOD.md`](METHOD.md).

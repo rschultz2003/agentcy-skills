@@ -6,38 +6,42 @@ if command -v ruff >/dev/null 2>&1; then
 else
   CACHE_ROOT="${TMPDIR:-/tmp}/agentcy-skills-ruff-$(id -u)"
   VENV_DIR="$CACHE_ROOT/venv"
-  LOCK_DIR="$CACHE_ROOT/init.lock"
+  LOCK_FILE="$CACHE_ROOT/init.lock"
   RUFF_BIN="$VENV_DIR/bin/ruff"
 
   if [ ! -x "$RUFF_BIN" ]; then
     mkdir -p "$CACHE_ROOT"
-    waited=0
-    while ! mkdir "$LOCK_DIR" 2>/dev/null; do
-      if [ -x "$RUFF_BIN" ]; then
-        break
-      fi
-      if [ "$waited" -ge 120 ]; then
-        echo "run_ruff.sh: timed out waiting for venv lock at $LOCK_DIR" >&2
-        exit 1
-      fi
-      sleep 1
-      waited=$((waited + 1))
-    done
+    python3 -B - "$LOCK_FILE" "$VENV_DIR" "$RUFF_BIN" <<'PY'
+import fcntl
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
-    if [ ! -x "$RUFF_BIN" ]; then
-      cleanup_lock() { rmdir "$LOCK_DIR" 2>/dev/null || true; }
-      trap cleanup_lock EXIT
-      STAGE_DIR="$CACHE_ROOT/venv.stage.$$"
-      rm -rf "$STAGE_DIR"
-      python3 -m venv "$STAGE_DIR"
-      "$STAGE_DIR/bin/pip" install --quiet ruff
-      rm -rf "$VENV_DIR"
-      mv "$STAGE_DIR" "$VENV_DIR"
-      cleanup_lock
-      trap - EXIT
-    else
-      rmdir "$LOCK_DIR" 2>/dev/null || true
-    fi
+lock_path = Path(sys.argv[1])
+venv_dir = Path(sys.argv[2])
+ruff_bin = Path(sys.argv[3])
+
+with lock_path.open("a+b") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    if not (ruff_bin.is_file() and os.access(ruff_bin, os.X_OK)):
+        stage_dir = venv_dir.parent / f"venv.stage.{os.getpid()}"
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        try:
+            py_bin = shutil.which("python3") or sys.executable
+            subprocess.run([py_bin, "-m", "venv", str(stage_dir)], check=True)
+            pip_bin = stage_dir / "bin" / "pip"
+            subprocess.run([str(pip_bin), "install", "--quiet", "ruff"], check=True)
+            if venv_dir.exists():
+                shutil.rmtree(venv_dir)
+            stage_dir.rename(venv_dir)
+        except Exception:
+            if stage_dir.exists():
+                shutil.rmtree(stage_dir, ignore_errors=True)
+            raise
+PY
   fi
 fi
 

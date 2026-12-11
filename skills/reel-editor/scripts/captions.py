@@ -288,12 +288,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.in_video is None or args.out is None:
         parser.error("Provide either --work-dir DIR or both --in VIDEO and --out VIDEO.")
 
-    run_standalone_captions(
-        edl,
-        args.in_video.expanduser().resolve(),
-        args.out.expanduser().resolve(),
-        font_path=args.font,
-    )
+    try:
+        run_standalone_captions(
+            edl,
+            args.in_video.expanduser().resolve(),
+            args.out.expanduser().resolve(),
+            font_path=args.font,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     print(f"Wrote captioned video -> {args.out.expanduser().resolve()}")
     return 0
 

@@ -56,6 +56,10 @@ To test whether any editing choice separates a small creator's breakout video fr
 - **Inspection method:** Controls were inspected directly in the browser player without downloading video files on the retry pass. Durations are browser player runtimes rounded to seconds, and display-rounded `K` view counts were normalized to approximate numbers.
 - **Privacy rule:** Labelling named small creators' lower-performing videos as "ordinary" in a public repository is unfair to them. Both `ordinary_videos.csv` and `tiktok_controls.csv` are excluded from this repository and its git history. Only aggregate counts and an anonymized Creator A to Q directional summary are published in [`hit_vs_ordinary.md`](hit_vs_ordinary.md).
 
+### Optional timing-measurement probe (M5)
+
+An optional follow-up probe attempted free, no-login `yt-dlp` on the 17 paired Instagram hit URLs in an external temporary directory outside this repository to measure frame-accurate timing. Six consecutive attempts failed with Instagram `rate-limit reached or login required` (`0/6` OK, exceeding the `>1/3` stop threshold), and an unauthenticated public embed page check exposed zero direct video URLs. The probe stopped immediately without logins or cookies, leaving timing metrics unmeasured and `reel-editor` timing settings labelled `default, not measured`.
+
 ## 4. Known weaknesses
 
 Read these limitations alongside [`findings.md`](findings.md) and [`hit_vs_ordinary.md`](hit_vs_ordinary.md):

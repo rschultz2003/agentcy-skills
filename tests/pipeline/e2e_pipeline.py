@@ -452,6 +452,51 @@ class TestReelEditorSyntheticPipeline(unittest.TestCase):
             self.assertFalse(linger_metrics["captions_present"])
             self.assertEqual(linger_metrics["caption_verification"]["gaps_clear"], 0)
 
+            # Previous-cue lingering negative control: trim a rendered cue's manifest end earlier
+            # and place a strictly non-overlapping gap immediately after that trimmed end while
+            # that previous cue is still visibly rendered in final_video, proving score.py's
+            # prev_cue branch catches a lingering previous caption.
+            target_idx = max(
+                range(len(pos_cues)),
+                key=lambda i: float(pos_cues[i]["end"]) - float(pos_cues[i]["start"]),
+            )
+            orig_start = float(pos_cues[target_idx]["start"])
+            orig_end = float(pos_cues[target_idx]["end"])
+            orig_dur = orig_end - orig_start
+            self.assertGreaterEqual(orig_dur, 0.35)
+            trimmed_end = round(orig_start + orig_dur * 0.35, 3)
+            gap_start = round(trimmed_end + 0.02, 3)
+            gap_end = round(orig_end - 0.02, 3)
+            self.assertGreater(gap_start, trimmed_end)
+            self.assertGreaterEqual(gap_end - gap_start, 0.14)
+
+            prev_linger_data = json.loads(json.dumps(pos_manifest_data))
+            prev_linger_data["captions"]["cues"][target_idx]["end"] = trimmed_end
+            for cue in prev_linger_data["captions"]["cues"]:
+                self.assertFalse(
+                    float(cue["start"]) < gap_end and float(cue["end"]) > gap_start,
+                    f"Expected non-overlapping gap [{gap_start}, {gap_end}], overlapped {cue}",
+                )
+            prev_linger_data["captions"]["gaps"] = [{"start": gap_start, "end": gap_end}]
+            prev_linger_manifest = tmp_dir / "prev_linger_manifest.json"
+            prev_linger_manifest.write_text(
+                json.dumps(prev_linger_data, indent=2),
+                encoding="utf-8",
+            )
+            prev_linger_metrics = json.loads(
+                _run_script(
+                    "score.py",
+                    [str(final_video), "--manifest", str(prev_linger_manifest), "--json"],
+                ).stdout
+            )
+            self.assertFalse(prev_linger_metrics["captions_present"])
+            self.assertEqual(prev_linger_metrics["caption_verification"]["gaps_checked"], 1)
+            self.assertEqual(prev_linger_metrics["caption_verification"]["gaps_clear"], 0)
+            self.assertEqual(
+                prev_linger_metrics["caption_verification"]["cues_passed"],
+                prev_linger_metrics["caption_verification"]["cues_checked"],
+            )
+
             # Stale work_dir invalidation: change edl.json title in existing work_dir and confirm
             # render.py regenerates title_spec.json rather than reusing stale assets.
             updated_edl_data = json.loads(edl_json.read_text(encoding="utf-8"))

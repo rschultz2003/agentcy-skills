@@ -135,12 +135,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.x_offset is not None
         else float(edl.get("settings", {}).get("x_offset", 0.5))
     )
-    run_standalone_reframe(
-        args.in_video.expanduser().resolve(),
-        args.out.expanduser().resolve(),
-        x_offset=resolved_x,
-        source_path=edl.get("source", {}).get("path"),
-    )
+    try:
+        run_standalone_reframe(
+            args.in_video.expanduser().resolve(),
+            args.out.expanduser().resolve(),
+            x_offset=resolved_x,
+            source_path=edl.get("source", {}).get("path"),
+        )
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     print(f"Wrote 1080x1920 reframed video -> {args.out.expanduser().resolve()}")
     return 0
 

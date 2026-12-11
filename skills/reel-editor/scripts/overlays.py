@@ -152,26 +152,29 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     edl = read_json(args.edl)
-    extra = [parse_overlay_arg(spec) for spec in args.overlay]
+    try:
+        extra = [parse_overlay_arg(spec) for spec in args.overlay]
 
-    if args.work_dir is not None:
-        work_dir = args.work_dir.expanduser().resolve()
-        spec = prepare_overlays_spec(edl, work_dir, extra_overlays=extra)
-        print(
-            f"Prepared overlays spec ({spec['count']} overlays) -> "
-            f"{work_dir / 'overlays_spec.json'}"
+        if args.work_dir is not None:
+            work_dir = args.work_dir.expanduser().resolve()
+            spec = prepare_overlays_spec(edl, work_dir, extra_overlays=extra)
+            print(
+                f"Prepared overlays spec ({spec['count']} overlays) -> "
+                f"{work_dir / 'overlays_spec.json'}"
+            )
+            return 0
+
+        if args.in_video is None or args.out is None:
+            parser.error("Provide either --work-dir DIR or both --in VIDEO and --out VIDEO.")
+
+        run_standalone_overlays(
+            edl,
+            args.in_video.expanduser().resolve(),
+            args.out.expanduser().resolve(),
+            extra_overlays=extra,
         )
-        return 0
-
-    if args.in_video is None or args.out is None:
-        parser.error("Provide either --work-dir DIR or both --in VIDEO and --out VIDEO.")
-
-    run_standalone_overlays(
-        edl,
-        args.in_video.expanduser().resolve(),
-        args.out.expanduser().resolve(),
-        extra_overlays=extra,
-    )
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     print(f"Wrote video with overlays -> {args.out.expanduser().resolve()}")
     return 0
 

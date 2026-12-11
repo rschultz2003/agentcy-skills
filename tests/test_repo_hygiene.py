@@ -55,9 +55,12 @@ BANNED_CLAIM_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "causal viral claim",
         re.compile(
             r"\b(?:"
-            r"(?:makes?|causes?|forces?)\s+(?:a\s+|any\s+|your\s+|this\s+|the\s+)?videos?\s+(?:to\s+)?go\s+viral"
-            r"|will\s+make\s+(?:it|your\s+video|a\s+video)\s+go\s+viral"
-            r"|turns?\s+(?:any\s+|your\s+)?videos?\s+viral"
+            r"(?:makes?|causes?|forces?)\s+"
+            r"(?:a\s+|any\s+|your\s+|this\s+|the\s+)?"
+            r"(?:videos?|reels?|shorts?|clips?|posts?)\s+(?:to\s+)?go\s+viral"
+            r"|will\s+make\s+(?:it|(?:your|a|this|the)\s+(?:video|reel|short|clip|post))\s+go\s+viral"
+            r"|turns?\s+(?:any\s+|your\s+|a\s+|this\s+|the\s+)?"
+            r"(?:videos?|reels?|shorts?|clips?|posts?)\s+viral"
             r")\b",
             re.IGNORECASE,
         ),
@@ -67,10 +70,23 @@ BANNED_CLAIM_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:"
             r"(?:increases?|boosts?|lifts?|raises?|improves?|grows?)\s+"
-            r"(?:your\s+|video\s+)?(?:views|reach|retention|engagement|watch\s+time)\s+by\s+\d+(?:\.\d+)?%"
+            r"(?:(?:your|video|reel|short|clip|average|overall|total|typical|viewer)\s+){0,2}"
+            r"(?:views|reach|retention|engagement|watch\s+time)\s+by\s+\d+(?:\.\d+)?%"
             r"|\d+(?:\.\d+)?%\s+(?:more|higher|greater|extra)\s+"
             r"(?:views|reach|retention|engagement|watch\s+time)\b"
             r")",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "multiplier uplift claim",
+        re.compile(
+            r"\b(?:"
+            r"\d+(?:\.\d+)?x\s+(?:more|higher|greater|extra)\s+"
+            r"(?:views|reach|retention|engagement|watch\s+time)"
+            r"|\d+(?:\.\d+)?x\s+your\s+"
+            r"(?:views|reach|retention|engagement|watch\s+time)"
+            r")\b",
             re.IGNORECASE,
         ),
     ),
@@ -99,7 +115,7 @@ VENDOR_MODEL_PATTERN = re.compile(
 SKILL_ALLOWED_KEYS = frozenset({"name", "description"})
 SKILL_MAX_LINES = 200
 
-_FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:(.*)$")
+_FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:(?:\s|$)(.*)$")
 _BLOCK_SCALAR_RE = re.compile(r"^([>|])([+-]?\d*|\d*[+-]?)(?:\s+#.*)?$")
 _PLAIN_SCALAR_COLON_RE = re.compile(r":(?:\s|$)")
 _SENTENCE_BREAK_RE = re.compile(
@@ -136,10 +152,11 @@ def read_utf8_text(path: Path) -> str | None:
 _YAML_NON_STRING_SCALAR_RE = re.compile(
     r"^(?:"
     r"true|false|yes|no|on|off|null|~"
-    r"|[+-]?(?:0|[1-9][0-9]*)"
-    r"|[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    r"|[+-]?[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9]+)?"
+    r"|[+-]?(?:[0-9](?:_?[0-9])*\.(?:[0-9](?:_?[0-9])*)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9]+)?"
     r"|[+-]?(?:\.inf|\.nan)"
-    r"|0x[0-9a-fA-F]+|0o[0-7]+"
+    r"|[+-]?0x[0-9a-fA-F_]+|[+-]?0o[0-7_]+"
+    r"|\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?"
     r")$",
     re.IGNORECASE,
 )
@@ -528,6 +545,7 @@ class TestRepoHygiene(unittest.TestCase):
 
     def test_skill_markdown_contracts(self) -> None:
         tracked = git_tracked_files()
+        tracked_set = set(tracked)
         skill_dirs = sorted(
             {
                 PurePosixPath(rel).parts[1]
@@ -542,6 +560,9 @@ class TestRepoHygiene(unittest.TestCase):
         for skill_name in skill_dirs:
             skill_md = REPO_ROOT / "skills" / skill_name / "SKILL.md"
             rel = f"skills/{skill_name}/SKILL.md"
+            if rel not in tracked_set:
+                violations.append(f"{rel}: missing required SKILL.md manifest in git index")
+                continue
             if not skill_md.is_file():
                 violations.append(f"{rel}: missing required SKILL.md manifest")
                 continue
@@ -716,6 +737,12 @@ class TestSkillFrontmatterParser(unittest.TestCase):
             "---\nname: hook-writer\ndescription: # TODO\n---\n",
             "---\nname: hook-writer\ndescription: false\n---\n",
             "---\nname: hook-writer\ndescription: 123\n---\n",
+            "---\nname: hook-writer\ndescription: 2026-12-11\n---\n",
+            "---\nname: hook-writer\ndescription: 1_000\n---\n",
+            "---\nname: hook-writer\ndescription: 012\n---\n",
+            "---\nname: hook-writer\ndescription: 1e3\n---\n",
+            "---\nname: hook-writer\ndescription: 1.5e-2\n---\n",
+            "---\nname:hook-writer\ndescription: Single sentence.\n---\n",
             "---\nname: hook-writer\ndescription: [a, b]\n---\n",
             "---\nname: hook-writer\ndescription:\n  - item\n---\n",
             "---\nnot a valid line\n---\n",
@@ -726,12 +753,25 @@ class TestSkillFrontmatterParser(unittest.TestCase):
 
     def test_banned_claims_matcher(self) -> None:
         self.assertTrue(find_banned_claims("This edit makes your video go viral."))
+        self.assertTrue(find_banned_claims("This edit makes your reel go viral."))
+        self.assertTrue(find_banned_claims("This edit makes your short go viral."))
+        self.assertTrue(find_banned_claims("This edit makes your clip go viral."))
         self.assertTrue(find_banned_claims("This edit increases views by 30%."))
+        self.assertTrue(find_banned_claims("This edit increases average retention by 30%."))
         self.assertTrue(find_banned_claims("Get 25% more retention automatically."))
+        self.assertTrue(find_banned_claims("Get 2x more views with this cut."))
+        self.assertTrue(find_banned_claims("Unlock 3x higher reach on every upload."))
         self.assertEqual(
             find_banned_claims(
                 "69 of 81 videos (85%) had on-screen text in the first second; "
                 "no edit separated hits from ordinary videos."
+            ),
+            [],
+        )
+        self.assertEqual(
+            find_banned_claims(
+                "Small accounts averaged 14x their follower count and "
+                "one clip reached 81x its followers."
             ),
             [],
         )
@@ -749,6 +789,145 @@ class TestSkillFrontmatterParser(unittest.TestCase):
             ),
             [],
         )
+
+
+class TestRunRuffLocking(unittest.TestCase):
+    """Concurrency and SIGKILL recovery tests for scripts/run_ruff.sh kernel flock."""
+
+    def _make_fake_bin_env(self, tmp: Path, log_file: Path) -> dict[str, str]:
+        import os
+        import sys
+
+        fake_bin = tmp / "fake_bin"
+        fake_bin.mkdir(parents=True, exist_ok=True)
+        real_python = sys.executable
+
+        # Minimal python3 wrapper: passes through real python3 except `-m venv <stage>`
+        # which creates a tiny offline stub pip+ruff and logs each initialization.
+        py_shim = fake_bin / "python3"
+        py_shim.write_text(
+            f"#!{real_python}\n"
+            "import os, stat, sys, time\n"
+            "from pathlib import Path\n"
+            f"REAL_PY = {real_python!r}\n"
+            f"LOG_FILE = Path({str(log_file)!r})\n"
+            "if len(sys.argv) >= 4 and sys.argv[1] == '-m' and sys.argv[2] == 'venv':\n"
+            "    stage = Path(sys.argv[3])\n"
+            "    bin_dir = stage / 'bin'\n"
+            "    bin_dir.mkdir(parents=True, exist_ok=True)\n"
+            "    time.sleep(0.25)\n"
+            "    with LOG_FILE.open('a', encoding='utf-8') as fh:\n"
+            "        fh.write(f'init:{os.getpid()}\\n')\n"
+            "    pip_bin = bin_dir / 'pip'\n"
+            "    pip_bin.write_text('#!/bin/sh\\nexit 0\\n', encoding='utf-8')\n"
+            "    pip_bin.chmod(pip_bin.stat().st_mode | stat.S_IXUSR)\n"
+            "    ruff_bin = bin_dir / 'ruff'\n"
+            "    ruff_bin.write_text('#!/bin/sh\\necho stub-ruff-ok\\n', encoding='utf-8')\n"
+            "    ruff_bin.chmod(ruff_bin.stat().st_mode | stat.S_IXUSR)\n"
+            "    raise SystemExit(0)\n"
+            "os.execv(REAL_PY, [REAL_PY, *sys.argv[1:]])\n",
+            encoding="utf-8",
+        )
+        py_shim.chmod(0o755)
+
+        # Keep standard POSIX utilities on PATH without any preinstalled `ruff`.
+        env = dict(os.environ)
+        env["TMPDIR"] = str(tmp)
+        env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+        return env
+
+    def test_two_concurrent_waiters_initialize_once(self) -> None:
+        import tempfile
+
+        run_ruff = REPO_ROOT / "scripts" / "run_ruff.sh"
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "init.log"
+            env = self._make_fake_bin_env(tmp, log_file)
+
+            p1 = subprocess.Popen(
+                ["bash", str(run_ruff)],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            p2 = subprocess.Popen(
+                ["bash", str(run_ruff)],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            out1, err1 = p1.communicate(timeout=15)
+            out2, err2 = p2.communicate(timeout=15)
+
+            self.assertEqual(p1.returncode, 0, f"waiter 1 failed: {err1}")
+            self.assertEqual(p2.returncode, 0, f"waiter 2 failed: {err2}")
+            self.assertIn("stub-ruff-ok", out1)
+            self.assertIn("stub-ruff-ok", out2)
+            init_lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(init_lines), 1, f"expected single init, got: {init_lines}")
+
+    def test_sigkill_holder_releases_lock_for_waiter(self) -> None:
+        import os
+        import signal
+        import sys
+        import tempfile
+        import time
+
+        run_ruff = REPO_ROOT / "scripts" / "run_ruff.sh"
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "init.log"
+            env = self._make_fake_bin_env(tmp, log_file)
+            cache_root = tmp / f"agentcy-skills-ruff-{os.getuid()}"
+            cache_root.mkdir(parents=True, exist_ok=True)
+            lock_file = cache_root / "init.lock"
+            ready_file = tmp / "holder_ready"
+
+            holder = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import fcntl, sys, time; from pathlib import Path; "
+                        "fh = Path(sys.argv[1]).open('a+b'); "
+                        "fcntl.flock(fh.fileno(), fcntl.LOCK_EX); "
+                        "Path(sys.argv[2]).write_text('ready'); "
+                        "time.sleep(30)"
+                    ),
+                    str(lock_file),
+                    str(ready_file),
+                ]
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not ready_file.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready_file.exists(), "lock holder did not acquire lock in time")
+
+                waiter = subprocess.Popen(
+                    ["bash", str(run_ruff)],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                time.sleep(0.2)
+                os.kill(holder.pid, signal.SIGKILL)
+                holder.wait(timeout=5)
+
+                out, err = waiter.communicate(timeout=10)
+                self.assertEqual(waiter.returncode, 0, f"waiter after SIGKILL failed: {err}")
+                self.assertIn("stub-ruff-ok", out)
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+                    holder.wait(timeout=5)
 
 
 if __name__ == "__main__":

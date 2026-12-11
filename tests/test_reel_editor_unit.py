@@ -388,8 +388,10 @@ class TestEdlSafetyAndScorecard(unittest.TestCase):
                 text=True,
                 check=False,
             )
-            self.assertNotEqual(proc.returncode, 0)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("ERROR:", proc.stderr)
             self.assertIn("Refusing to overwrite input file", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
             self.assertEqual(overlay.read_bytes(), original_bytes)
 
 
