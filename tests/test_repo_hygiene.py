@@ -791,5 +791,144 @@ class TestSkillFrontmatterParser(unittest.TestCase):
         )
 
 
+class TestRunRuffLocking(unittest.TestCase):
+    """Concurrency and SIGKILL recovery tests for scripts/run_ruff.sh kernel flock."""
+
+    def _make_fake_bin_env(self, tmp: Path, log_file: Path) -> dict[str, str]:
+        import os
+        import sys
+
+        fake_bin = tmp / "fake_bin"
+        fake_bin.mkdir(parents=True, exist_ok=True)
+        real_python = sys.executable
+
+        # Minimal python3 wrapper: passes through real python3 except `-m venv <stage>`
+        # which creates a tiny offline stub pip+ruff and logs each initialization.
+        py_shim = fake_bin / "python3"
+        py_shim.write_text(
+            f"#!{real_python}\n"
+            "import os, stat, sys, time\n"
+            "from pathlib import Path\n"
+            f"REAL_PY = {real_python!r}\n"
+            f"LOG_FILE = Path({str(log_file)!r})\n"
+            "if len(sys.argv) >= 4 and sys.argv[1] == '-m' and sys.argv[2] == 'venv':\n"
+            "    stage = Path(sys.argv[3])\n"
+            "    bin_dir = stage / 'bin'\n"
+            "    bin_dir.mkdir(parents=True, exist_ok=True)\n"
+            "    time.sleep(0.25)\n"
+            "    with LOG_FILE.open('a', encoding='utf-8') as fh:\n"
+            "        fh.write(f'init:{os.getpid()}\\n')\n"
+            "    pip_bin = bin_dir / 'pip'\n"
+            "    pip_bin.write_text('#!/bin/sh\\nexit 0\\n', encoding='utf-8')\n"
+            "    pip_bin.chmod(pip_bin.stat().st_mode | stat.S_IXUSR)\n"
+            "    ruff_bin = bin_dir / 'ruff'\n"
+            "    ruff_bin.write_text('#!/bin/sh\\necho stub-ruff-ok\\n', encoding='utf-8')\n"
+            "    ruff_bin.chmod(ruff_bin.stat().st_mode | stat.S_IXUSR)\n"
+            "    raise SystemExit(0)\n"
+            "os.execv(REAL_PY, [REAL_PY, *sys.argv[1:]])\n",
+            encoding="utf-8",
+        )
+        py_shim.chmod(0o755)
+
+        # Keep standard POSIX utilities on PATH without any preinstalled `ruff`.
+        env = dict(os.environ)
+        env["TMPDIR"] = str(tmp)
+        env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+        return env
+
+    def test_two_concurrent_waiters_initialize_once(self) -> None:
+        import tempfile
+
+        run_ruff = REPO_ROOT / "scripts" / "run_ruff.sh"
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "init.log"
+            env = self._make_fake_bin_env(tmp, log_file)
+
+            p1 = subprocess.Popen(
+                ["bash", str(run_ruff)],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            p2 = subprocess.Popen(
+                ["bash", str(run_ruff)],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            out1, err1 = p1.communicate(timeout=15)
+            out2, err2 = p2.communicate(timeout=15)
+
+            self.assertEqual(p1.returncode, 0, f"waiter 1 failed: {err1}")
+            self.assertEqual(p2.returncode, 0, f"waiter 2 failed: {err2}")
+            self.assertIn("stub-ruff-ok", out1)
+            self.assertIn("stub-ruff-ok", out2)
+            init_lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(init_lines), 1, f"expected single init, got: {init_lines}")
+
+    def test_sigkill_holder_releases_lock_for_waiter(self) -> None:
+        import os
+        import signal
+        import sys
+        import tempfile
+        import time
+
+        run_ruff = REPO_ROOT / "scripts" / "run_ruff.sh"
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "init.log"
+            env = self._make_fake_bin_env(tmp, log_file)
+            cache_root = tmp / f"agentcy-skills-ruff-{os.getuid()}"
+            cache_root.mkdir(parents=True, exist_ok=True)
+            lock_file = cache_root / "init.lock"
+            ready_file = tmp / "holder_ready"
+
+            holder = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import fcntl, sys, time; from pathlib import Path; "
+                        "fh = Path(sys.argv[1]).open('a+b'); "
+                        "fcntl.flock(fh.fileno(), fcntl.LOCK_EX); "
+                        "Path(sys.argv[2]).write_text('ready'); "
+                        "time.sleep(30)"
+                    ),
+                    str(lock_file),
+                    str(ready_file),
+                ]
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not ready_file.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready_file.exists(), "lock holder did not acquire lock in time")
+
+                waiter = subprocess.Popen(
+                    ["bash", str(run_ruff)],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                time.sleep(0.2)
+                os.kill(holder.pid, signal.SIGKILL)
+                holder.wait(timeout=5)
+
+                out, err = waiter.communicate(timeout=10)
+                self.assertEqual(waiter.returncode, 0, f"waiter after SIGKILL failed: {err}")
+                self.assertIn("stub-ruff-ok", out)
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+                    holder.wait(timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main()
