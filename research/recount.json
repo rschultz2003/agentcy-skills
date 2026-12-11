@@ -440,6 +440,10 @@
         "not_checked": 15
       }
     },
+    "within_creator_differences": {
+      "different_caption_style_controls": 2,
+      "overlay_controls_where_hit_had_none": 5
+    },
     "hook_first_line_known_ordinary": 24,
     "hook_type_known_ordinary": 17,
     "length_direction": {

@@ -166,7 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         out_path = args.out.expanduser().resolve()
-        run_standalone_cut(edl, out_path)
+        try:
+            run_standalone_cut(edl, out_path)
+        except ValueError as exc:
+            raise SystemExit(f"ERROR: {exc}") from exc
         print(f"Wrote cut video ({len(edl['segments'])} segments) -> {out_path}")
     return 0
 

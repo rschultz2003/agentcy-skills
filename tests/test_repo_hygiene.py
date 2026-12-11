@@ -55,9 +55,12 @@ BANNED_CLAIM_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "causal viral claim",
         re.compile(
             r"\b(?:"
-            r"(?:makes?|causes?|forces?)\s+(?:a\s+|any\s+|your\s+|this\s+|the\s+)?videos?\s+(?:to\s+)?go\s+viral"
-            r"|will\s+make\s+(?:it|your\s+video|a\s+video)\s+go\s+viral"
-            r"|turns?\s+(?:any\s+|your\s+)?videos?\s+viral"
+            r"(?:makes?|causes?|forces?)\s+"
+            r"(?:a\s+|any\s+|your\s+|this\s+|the\s+)?"
+            r"(?:videos?|reels?|shorts?|clips?|posts?)\s+(?:to\s+)?go\s+viral"
+            r"|will\s+make\s+(?:it|(?:your|a|this|the)\s+(?:video|reel|short|clip|post))\s+go\s+viral"
+            r"|turns?\s+(?:any\s+|your\s+|a\s+|this\s+|the\s+)?"
+            r"(?:videos?|reels?|shorts?|clips?|posts?)\s+viral"
             r")\b",
             re.IGNORECASE,
         ),
@@ -67,10 +70,23 @@ BANNED_CLAIM_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:"
             r"(?:increases?|boosts?|lifts?|raises?|improves?|grows?)\s+"
-            r"(?:your\s+|video\s+)?(?:views|reach|retention|engagement|watch\s+time)\s+by\s+\d+(?:\.\d+)?%"
+            r"(?:(?:your|video|reel|short|clip|average|overall|total|typical|viewer)\s+){0,2}"
+            r"(?:views|reach|retention|engagement|watch\s+time)\s+by\s+\d+(?:\.\d+)?%"
             r"|\d+(?:\.\d+)?%\s+(?:more|higher|greater|extra)\s+"
             r"(?:views|reach|retention|engagement|watch\s+time)\b"
             r")",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "multiplier uplift claim",
+        re.compile(
+            r"\b(?:"
+            r"\d+(?:\.\d+)?x\s+(?:more|higher|greater|extra)\s+"
+            r"(?:views|reach|retention|engagement|watch\s+time)"
+            r"|\d+(?:\.\d+)?x\s+your\s+"
+            r"(?:views|reach|retention|engagement|watch\s+time)"
+            r")\b",
             re.IGNORECASE,
         ),
     ),
@@ -99,7 +115,7 @@ VENDOR_MODEL_PATTERN = re.compile(
 SKILL_ALLOWED_KEYS = frozenset({"name", "description"})
 SKILL_MAX_LINES = 200
 
-_FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:(.*)$")
+_FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:(?:\s|$)(.*)$")
 _BLOCK_SCALAR_RE = re.compile(r"^([>|])([+-]?\d*|\d*[+-]?)(?:\s+#.*)?$")
 _PLAIN_SCALAR_COLON_RE = re.compile(r":(?:\s|$)")
 _SENTENCE_BREAK_RE = re.compile(
@@ -136,10 +152,11 @@ def read_utf8_text(path: Path) -> str | None:
 _YAML_NON_STRING_SCALAR_RE = re.compile(
     r"^(?:"
     r"true|false|yes|no|on|off|null|~"
-    r"|[+-]?(?:0|[1-9][0-9]*)"
-    r"|[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    r"|[+-]?[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9]+)?"
+    r"|[+-]?(?:[0-9](?:_?[0-9])*\.(?:[0-9](?:_?[0-9])*)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9]+)?"
     r"|[+-]?(?:\.inf|\.nan)"
-    r"|0x[0-9a-fA-F]+|0o[0-7]+"
+    r"|[+-]?0x[0-9a-fA-F_]+|[+-]?0o[0-7_]+"
+    r"|\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?"
     r")$",
     re.IGNORECASE,
 )
@@ -528,6 +545,7 @@ class TestRepoHygiene(unittest.TestCase):
 
     def test_skill_markdown_contracts(self) -> None:
         tracked = git_tracked_files()
+        tracked_set = set(tracked)
         skill_dirs = sorted(
             {
                 PurePosixPath(rel).parts[1]
@@ -542,6 +560,9 @@ class TestRepoHygiene(unittest.TestCase):
         for skill_name in skill_dirs:
             skill_md = REPO_ROOT / "skills" / skill_name / "SKILL.md"
             rel = f"skills/{skill_name}/SKILL.md"
+            if rel not in tracked_set:
+                violations.append(f"{rel}: missing required SKILL.md manifest in git index")
+                continue
             if not skill_md.is_file():
                 violations.append(f"{rel}: missing required SKILL.md manifest")
                 continue
@@ -716,6 +737,12 @@ class TestSkillFrontmatterParser(unittest.TestCase):
             "---\nname: hook-writer\ndescription: # TODO\n---\n",
             "---\nname: hook-writer\ndescription: false\n---\n",
             "---\nname: hook-writer\ndescription: 123\n---\n",
+            "---\nname: hook-writer\ndescription: 2026-12-11\n---\n",
+            "---\nname: hook-writer\ndescription: 1_000\n---\n",
+            "---\nname: hook-writer\ndescription: 012\n---\n",
+            "---\nname: hook-writer\ndescription: 1e3\n---\n",
+            "---\nname: hook-writer\ndescription: 1.5e-2\n---\n",
+            "---\nname:hook-writer\ndescription: Single sentence.\n---\n",
             "---\nname: hook-writer\ndescription: [a, b]\n---\n",
             "---\nname: hook-writer\ndescription:\n  - item\n---\n",
             "---\nnot a valid line\n---\n",
@@ -726,12 +753,25 @@ class TestSkillFrontmatterParser(unittest.TestCase):
 
     def test_banned_claims_matcher(self) -> None:
         self.assertTrue(find_banned_claims("This edit makes your video go viral."))
+        self.assertTrue(find_banned_claims("This edit makes your reel go viral."))
+        self.assertTrue(find_banned_claims("This edit makes your short go viral."))
+        self.assertTrue(find_banned_claims("This edit makes your clip go viral."))
         self.assertTrue(find_banned_claims("This edit increases views by 30%."))
+        self.assertTrue(find_banned_claims("This edit increases average retention by 30%."))
         self.assertTrue(find_banned_claims("Get 25% more retention automatically."))
+        self.assertTrue(find_banned_claims("Get 2x more views with this cut."))
+        self.assertTrue(find_banned_claims("Unlock 3x higher reach on every upload."))
         self.assertEqual(
             find_banned_claims(
                 "69 of 81 videos (85%) had on-screen text in the first second; "
                 "no edit separated hits from ordinary videos."
+            ),
+            [],
+        )
+        self.assertEqual(
+            find_banned_claims(
+                "Small accounts averaged 14x their follower count and "
+                "one clip reached 81x its followers."
             ),
             [],
         )

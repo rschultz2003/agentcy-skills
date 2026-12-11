@@ -120,7 +120,10 @@ def main(argv: list[str] | None = None) -> int:
     video = args.video.expanduser().resolve()
     if not video.is_file():
         raise SystemExit(f"Video file not found: {video}")
-    validate_output_not_inputs([video], args.out)
+    try:
+        validate_output_not_inputs([video], args.out)
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
 
     payload = transcribe_video(video, model_name=args.model, language=args.language)
     out_path = write_json(args.out, payload)

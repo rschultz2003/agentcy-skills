@@ -475,13 +475,26 @@ def recount_ordinary(
     sf_shorter = 0
     sf_within = 0
     same_format_total = 0
+    different_caption_style_controls = 0
+    overlay_controls_where_hit_had_none = 0
 
     raw_creator_summaries: list[tuple[int, int, str]] = []
     for (_handle, paired_url), controls in grouped.items():
         hit = hits_by_url[paired_url]
         hit_dur = int(hit["duration_seconds"])
         hit_fmt = normalize_format(hit["format"])
+        hit_cap = hit["captions"].strip().lower()
+        hit_cap_known = hit_cap not in ("", "none", "unknown")
+        hit_broll_absent = hit["b_roll_or_overlays"].strip().lower().startswith("no")
         ctrl_durs = [int(r["duration_seconds"]) for r in controls]
+
+        for row in controls:
+            ord_cap = row["captions"].strip().lower()
+            ord_cap_known = ord_cap not in ("", "none", "unknown")
+            if hit_cap_known and ord_cap_known and ord_cap != hit_cap:
+                different_caption_style_controls += 1
+            if hit_broll_absent and is_b_roll_present(row["b_roll_or_overlays"]):
+                overlay_controls_where_hit_had_none += 1
 
         if all(hit_dur > d for d in ctrl_durs):
             position = "longer than all controls"
@@ -536,6 +549,10 @@ def recount_ordinary(
         "b_roll_or_overlays": {
             "hits": _broll_counts_ord(paired_hits),
             "ordinary": _broll_counts_ord(ordinary_rows),
+        },
+        "within_creator_differences": {
+            "different_caption_style_controls": different_caption_style_controls,
+            "overlay_controls_where_hit_had_none": overlay_controls_where_hit_had_none,
         },
         "hook_first_line_known_ordinary": sum(
             1 for r in ordinary_rows if r["hook_first_line"].strip().lower() not in ("", "unknown")

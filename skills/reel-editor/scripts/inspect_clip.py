@@ -70,7 +70,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     video = args.video.expanduser().resolve()
-    validate_output_not_inputs([video], args.out)
+    try:
+        validate_output_not_inputs([video], args.out)
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     meta = probe_video(video)
 
     if args.export_frames is not None:

@@ -269,7 +269,10 @@ def main(argv: list[str] | None = None) -> int:
     edl = read_json(args.edl)
     work_dir = args.work_dir.expanduser().resolve()
     out_path = args.out.expanduser().resolve()
-    manifest = render_video(edl, work_dir, out_path, font_path=args.font)
+    try:
+        manifest = render_video(edl, work_dir, out_path, font_path=args.font)
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     print(
         f"Rendered final video -> {out_path}\n"
         f"  Manifest: {manifest['manifest_paths'][0]}\n"

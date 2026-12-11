@@ -413,6 +413,13 @@ class TestRecountSynthetic(unittest.TestCase):
             hvo["b_roll_or_overlays"]["ordinary"],
             {"present": 3, "no": 1, "not_checked": 3},
         )
+        self.assertEqual(
+            hvo["within_creator_differences"],
+            {
+                "different_caption_style_controls": 0,
+                "overlay_controls_where_hit_had_none": 0,
+            },
+        )
         self.assertEqual(hvo["hook_first_line_known_ordinary"], 2)
         self.assertEqual(hvo["hook_type_known_ordinary"], 2)
 
@@ -473,6 +480,74 @@ class TestRecountSynthetic(unittest.TestCase):
         bad_ord = [_make_ordinary_row(paired_viral_url="https://example.com/reel/missing")]
         with self.assertRaises(ValueError):
             recount.recount_ordinary(hit_rows, bad_ord)
+
+    def test_ordinary_recount_rejects_creator_referencing_two_paired_hits(self) -> None:
+        hit_rows = _synthetic_viral_rows() + [
+            _make_viral_row(
+                url="https://example.com/reel/hit_alpha_second",
+                creator_handle="creator_alpha",
+                follower_count="10000",
+            )
+        ]
+        bad_ord = [
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_a1",
+                creator_handle="creator_alpha",
+                paired_viral_url="https://example.com/reel/hit_alpha",
+            ),
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_a2",
+                creator_handle="creator_alpha",
+                paired_viral_url="https://example.com/reel/hit_alpha_second",
+            ),
+        ]
+        with self.assertRaisesRegex(ValueError, "multiple paired hits"):
+            recount.recount_ordinary(hit_rows, bad_ord)
+
+    def test_ordinary_within_creator_differences_counts(self) -> None:
+        hit_rows = _synthetic_viral_rows()
+        ord_rows = [
+            # creator_alpha hit has standard captions + overlays present -> different caption style
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_diff_cap",
+                creator_handle="creator_alpha",
+                paired_viral_url="https://example.com/reel/hit_alpha",
+                captions="word-by-word highlight",
+                b_roll_or_overlays="yes, cutaway",
+            ),
+            # creator_beta hit has word-by-word highlight + overlays "no, static camera"
+            # -> both different caption style AND overlay present where hit had none
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_diff_both",
+                creator_handle="creator_beta",
+                paired_viral_url="https://example.com/reel/hit_beta",
+                captions="standard",
+                b_roll_or_overlays="yes, screen recording",
+            ),
+            # creator_beta unknown/none captions should NOT count as different style
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_none_cap",
+                creator_handle="creator_beta",
+                paired_viral_url="https://example.com/reel/hit_beta",
+                captions="none",
+                b_roll_or_overlays="no",
+            ),
+            _make_ordinary_row(
+                url="https://example.com/reel/ord_unk_cap",
+                creator_handle="creator_beta",
+                paired_viral_url="https://example.com/reel/hit_beta",
+                captions="unknown",
+                b_roll_or_overlays="unknown",
+            ),
+        ]
+        hvo = recount.recount_ordinary(hit_rows, ord_rows)
+        self.assertEqual(
+            hvo["within_creator_differences"],
+            {
+                "different_caption_style_controls": 2,
+                "overlay_controls_where_hit_had_none": 1,
+            },
+        )
 
     def test_cli_write_and_check_detects_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -644,6 +719,29 @@ class TestCommittedResearchArtifacts(unittest.TestCase):
         ]
         self.assertEqual(parsed_rows, expected_creators)
 
+        # Verify table notes match recount.json within_creator_differences
+        within_diff = payload["hit_vs_ordinary"]["within_creator_differences"]
+        cap_note_match = re.search(
+            r"(\d+)\s+controls used a different caption style than their paired hit",
+            md_text,
+        )
+        self.assertIsNotNone(cap_note_match)
+        assert cap_note_match is not None
+        self.assertEqual(
+            int(cap_note_match.group(1)),
+            within_diff["different_caption_style_controls"],
+        )
+        overlay_note_match = re.search(
+            r"(\d+)\s+controls whose paired hit had none",
+            md_text,
+        )
+        self.assertIsNotNone(overlay_note_match)
+        assert overlay_note_match is not None
+        self.assertEqual(
+            int(overlay_note_match.group(1)),
+            within_diff["overlay_controls_where_hit_had_none"],
+        )
+
         # Also verify no small-account handles or ordinary URLs appear in hit_vs_ordinary.md
         md_lower = md_text.lower()
         self.assertNotIn("instagram.com/", md_lower)
@@ -712,6 +810,66 @@ class TestCommittedResearchArtifacts(unittest.TestCase):
                 readme_path=readme,
             )
             self.assertTrue(any("marked recount blocks" in err for err in errors))
+
+    def test_check_readme_markdown_require_all_blocks_failures(self) -> None:
+        payload = recount.build_recount_payload(
+            _synthetic_viral_rows(),
+            _synthetic_ordinary_rows(),
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+
+            # 1. Missing README.md fails
+            missing_errors = recount.check_readme_markdown(
+                tmp / "MISSING_README.md",
+                payload,
+                require_all_blocks=True,
+            )
+            self.assertTrue(any("Missing README file" in err for err in missing_errors))
+
+            # 2. Missing RECOUNT_SUMMARY_STATS block fails
+            only_table = tmp / "README_only_table.md"
+            table_md, _ = recount.update_readme_markdown(
+                "# Demo\n\n"
+                "<!-- BEGIN:RECOUNT_HIT_VS_ORDINARY_TABLE -->\nplaceholder\n"
+                "<!-- END:RECOUNT_HIT_VS_ORDINARY_TABLE -->\n",
+                payload,
+            )
+            only_table.write_text(table_md, encoding="utf-8")
+            missing_stats_errors = recount.check_readme_markdown(
+                only_table,
+                payload,
+                require_all_blocks=True,
+            )
+            self.assertTrue(
+                any(
+                    "missing required marked recount blocks" in err
+                    and "RECOUNT_SUMMARY_STATS" in err
+                    for err in missing_stats_errors
+                )
+            )
+
+            # 3. Missing RECOUNT_HIT_VS_ORDINARY_TABLE block fails
+            only_stats = tmp / "README_only_stats.md"
+            stats_md, _ = recount.update_readme_markdown(
+                "# Demo\n\n"
+                "<!-- BEGIN:RECOUNT_SUMMARY_STATS -->\nplaceholder\n"
+                "<!-- END:RECOUNT_SUMMARY_STATS -->\n",
+                payload,
+            )
+            only_stats.write_text(stats_md, encoding="utf-8")
+            missing_table_errors = recount.check_readme_markdown(
+                only_stats,
+                payload,
+                require_all_blocks=True,
+            )
+            self.assertTrue(
+                any(
+                    "missing required marked recount blocks" in err
+                    and "RECOUNT_HIT_VS_ORDINARY_TABLE" in err
+                    for err in missing_table_errors
+                )
+            )
 
     def test_ordinary_pair_creator_mismatch_rejected(self) -> None:
         hits = _synthetic_viral_rows()
