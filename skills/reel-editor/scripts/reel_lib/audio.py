@@ -50,7 +50,9 @@ def measure_levels(env: Any) -> Levels:
     """Estimate the noise floor and speech level, then derive the two thresholds."""
     import numpy as np
 
-    low = float(np.percentile(env, 10))
+    # The quietest few percent of the clip, so a recording with very little silence in it
+    # (or a finished edit whose pauses are already short) still shows its noise floor.
+    low = float(np.percentile(env, 3))
     speech = float(np.percentile(env, 95))
     quiet = env[env <= low + 3.0]
     noise = float(np.median(quiet)) if len(quiet) else low
