@@ -1,6 +1,6 @@
 # Worked runs
 
-Three runs, one for each starting point. Each shows the input and the full output in the shape `SKILL.md` asks for.
+Three runs, one for each starting point. Each shows the input and the full output in the shape `SKILL.md` asks for. The first also shows the hand-over command, because its video is already recorded.
 
 ## From a transcript
 
@@ -15,7 +15,8 @@ Input: the transcript of a recorded video, as printed by `reel-editor`.
  6  First, I priced the outcome, not the time.
  7  Second, I offered three packages instead of one quote.
  8  Third, I raised my prices every single quarter.
- 9  You do not need more clients. You need better pricing.
+ 9  You do not need more clients.
+10  You need better pricing.
 ```
 
 Output:
@@ -31,8 +32,8 @@ Voice: plain, first person, short sentences (from the transcript)
     Title: The hourly rate trap              strong claim, said
  3. "You do not need more clients. You need better pricing."
     Title: Fewer clients, more income        against the grain, said
- 4. "I priced the outcome, not the time."
-    Title: Price the outcome                 strong claim, said
+ 4. "Price the outcome, not the time."
+    Title: Price the outcome                 strong claim, new
  5. "Why do the busiest freelancers earn the least?"
     Title: Busy and broke                    question, new
  6. "What would you charge if nobody could see your hours?"
@@ -52,9 +53,17 @@ Test against: 3. It opens on the idea rather than the outcome, which may
 reach people who are not yet sure pricing is their problem.
 
 Ending: "You do not need more clients. You need better pricing."
+
+Tell me which are close and what is off, and I will write five more in
+that direction.
+
+To render the pick and the runner-up as two versions:
+python3 <REEL_EDITOR_DIR>/scripts/reel.py render CLIP \
+  --hook 4 --title "Stop billing by the hour" \
+  --variant "9-10 :: Fewer clients, more income"
 ```
 
-Notes on this run: options 5 to 10 are `new` because the speaker did not say them. Options 8 and 10 state facts the transcript does not contain (four price rises, an invoice that tripled), so they are marked `only if true`. Line 9 of the transcript is the natural ending, so it is suggested as the close even though it also appears as option 3. If option 3 opens the video, pick a different ending.
+Notes on this run: options 1 to 3 are whole lines of the transcript, word for word, so they are `said`. Option 4 is line 6 with "First," removed, which makes it `new`: one changed word means it has to be recorded. Options 8 and 10 state facts the transcript does not contain (four price rises, an invoice that tripled), so they are marked `only if true`. Lines 9 and 10 of the transcript are the natural ending, so they are suggested as the close even though they also appear as option 3. If option 3 opens the video, pick a different ending. The hand-over command names lines by their number in the transcript: 4 for the pick, 9-10 for the runner-up.
 
 ## From a draft script
 
@@ -74,36 +83,39 @@ For: home bakers whose sourdough comes out flat or bland
 Delivers: a long cold ferment in the fridge fixes flavour, not a new starter
 Voice: friendly, practical, a little dry (from the draft)
 
- 1. "Your starter isn't the problem. Your fridge is."
-    Title: Fix your sourdough in the fridge  against the grain, said
- 2. "I leave my dough in the fridge for 36 hours."
+ 1. "The starter isn't the problem, the fridge is."
+    Title: Fix your sourdough in the fridge  against the grain, new
+ 2. "I leave mine for 36 hours now and it changed my bread."
     Title: The 36 hour sourdough             result, said
- 3. "Two years of flat sourdough, and the fix was the fridge."
+ 3. "Two years of sourdough taught me one thing: use the fridge."
     Title: What two years of bread taught me story, new
  4. "Why does bakery sourdough taste better than yours?"
     Title: The bakery flavour trick          question, new
  5. "Cold dough tastes better. Here's the proof."
     Title: Cold dough, better bread          strong claim, new
- 6. (two loaves side by side) "Same flour. Same starter. 30 hours apart."
+ 6. (two loaves side by side) "Same flour. Same starter. 36 hours apart."
     Title: One change, two loaves            show it, new, only if true
  7. "Stop feeding your starter and open the fridge."
     Title: Leave the starter alone           against the grain, new
  8. "The best thing I did for my bread was nothing, for 36 hours."
     Title: Do less, bake better              result, new
- 9. "What happens if you forget your dough for a day and a half?"
-    Title: I forgot my dough for 36 hours    question, new
+ 9. "What happens if you leave your dough alone for a day and a half?"
+    Title: 36 hours in the fridge            question, new
 10. "Slow bread is better bread."
     Title: Why slow dough wins               strong claim, new
 
-Pick: 1. It contradicts what a struggling baker already believes, in the
-draft's own words, and the script answers it in the next two sentences.
+Pick: 1. It contradicts what a struggling baker already believes, almost
+in the draft's own words, and the script answers it in the next two sentences.
 Test against: 6. If the two loaves really look different, showing them may
 do more than any line.
 
 Ending: "Thirty-six hours. That's the whole trick."
+
+Tell me which are close and what is off, and I will write five more in
+that direction.
 ```
 
-Notes on this run: `said` here means the words are in the draft, lightly trimmed. Option 6 needs two loaves the draft never mentions, so it is marked `only if true`. "Hi, I'm Dana and today we're going to look at sourdough" is warm-up and is not offered as an opening.
+Notes on this run: only option 2 is `said`, because it is the one opening that is a sentence of the draft word for word. Option 1 lifts a clause out of a longer sentence ("The main thing I learned after two years is that the starter isn't the problem, the fridge is"), which changes the sentence, so it is `new`. The draft has only two lines worth opening on, so there are fewer than three `said` options. Option 6 needs two loaves the draft never mentions, so it is marked `only if true`. "Hi, I'm Dana and today we're going to look at sourdough" is warm-up and is not offered as an opening. Nothing is recorded yet, so there is no hand-over command.
 
 ## From a topic
 
@@ -143,6 +155,9 @@ Test against: 4. It is an instruction rather than a diagnosis, which may
 suit viewers who want something to do on Monday.
 
 Ending: "Next week, ask them what they want to talk about. Then wait."
+
+Tell me which are close and what is off, and I will write five more in
+that direction. Paste a caption or two you wrote and I will match your voice.
 ```
 
-Notes on this run: everything is `new` because nothing is recorded yet. Options 3, 5 and 10 are first-person stories the topic did not supply, so they are marked `only if true`. With no sample of the speaker's voice, the output says so, and the closing line offers to rewrite once given one.
+Notes on this run: everything is `new` because nothing is recorded yet. Options 3, 5 and 10 are first-person stories the topic did not supply, so they are marked `only if true`. With no sample of the speaker's voice, the output says so and the closing lines ask for one.

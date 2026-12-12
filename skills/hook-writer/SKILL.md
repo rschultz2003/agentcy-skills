@@ -5,7 +5,7 @@ description: Write the opening line and on-screen title for a short video such a
 
 # Hook Writer
 
-The first sentence of a short video decides whether a stranger keeps watching. This skill writes that sentence, and the few words of text that sit on screen with it.
+The first sentence of a short video is the one a stranger judges it by. This skill writes that sentence, and the few words of text that sit on screen with it.
 
 Give it a topic, a draft script, or the transcript of something already recorded. It returns ten openings in the speaker's voice, each with a matching on-screen title, a pick, and a reason. It needs no tools and no setup, so it works in any agent, or pasted into any chat.
 
@@ -15,7 +15,7 @@ One of these is enough:
 
 - **A topic.** "Why I stopped billing by the hour." You write openings to record.
 - **A draft script.** You sharpen its first line, often by promoting a line from later in the script.
-- **A transcript.** The best opening is usually already in the recording, somewhere after the first thirty seconds. You find it, so an editor can move it to the front with no re-recording.
+- **A transcript.** A stronger opening is often already in the recording, further in than where the speaker started. You find it, so an editor can move it to the front with no re-recording.
 
 Three things make the result better. Use them when given. When they are missing, infer them, say what you assumed in one line, and carry on. Do not open with a list of questions.
 
@@ -51,13 +51,13 @@ Three things make the result better. Use them when given. When they are missing,
 
 **Do not invent the speaker's life.** A `new` opening may state a result, a number or a story only if it is in what you were given. If you are offering one that is not, mark it `only if true` so the speaker can check it against their own experience before recording it.
 
-**From a transcript, mark what was said.** Quote lines that are already in the recording exactly, word for word, and mark them `said`. An editor can move those to the front. Mark anything you wrote yourself `new`: it needs recording. Always include at least three `said` options when the transcript has them.
+**Mark what was said.** When working from a transcript or a draft, quote lines that are already in it exactly, word for word, as whole sentences, and mark them `said`. From a transcript, an editor can move those to the front with no re-recording. Mark anything you wrote or reworded yourself `new`, even if you changed one word: it needs recording. Always include at least three `said` options when the input has that many lines worth opening on.
 
-**Pair every opening with an on-screen title.** Three to seven words, readable with the sound off, saying what the viewer gets. Take a different angle from the spoken line: the eye reads one while the ear hears the other, so two angles on the same promise beat the same words twice.
+**Pair every opening with an on-screen title.** Three to seven words, readable with the sound off, saying what the viewer gets. Take a different angle from the spoken line: the eye reads one while the ear hears the other, so two angles on the same promise give more than the same words twice. A title is never marked `said` or `new`, but it must not state a fact the input did not supply.
 
 ## What to return
 
-Plain text, in this shape, and nothing else:
+Plain text, in this shape:
 
 ```
 For: freelance designers a couple of years in
@@ -78,9 +78,12 @@ Test against: 4. It opens on the mistake instead of the win, which may
 pull in people who have not started freelancing yet.
 
 Ending: "Price the outcome. The hours are your business, not theirs."
+
+Tell me which are close and what is off, and I will write five more in
+that direction.
 ```
 
-Then one line offering to refine: "Tell me which are close and what is off, and I will write five more in that direction."
+The parts, in order: three lines saying who it is for, what it delivers and whose voice it is in, with `(assumed)` after anything you inferred. Ten numbered openings, each with its title, its kind, and `said` or `new`. `Pick` and `Test against`. `Ending`: one closing line for the video that pays off the opening, taken from the input when a good one is there. Then the offer to refine. Add nothing else, except the hand-over command described below when it applies.
 
 Rules for the pick:
 
@@ -99,16 +102,16 @@ If the video is already recorded and the `reel-editor` skill is installed, finis
 
 ```
 python3 <REEL_EDITOR_DIR>/scripts/reel.py render CLIP \
-  --hook "I doubled my income the month I stopped billing hourly" \
+  --hook "I doubled my income the month I stopped billing hourly." \
   --title "Stop billing by the hour" \
-  --variant "Most freelancers charge by the hour :: The hourly rate trap"
+  --variant "Most freelancers charge by the hour, and that is a mistake. :: The hourly rate trap"
 ```
 
-Only `said` lines can be passed as `--hook`: the editor moves words that were spoken, it does not create speech.
+Only `said` lines can be passed as `--hook` or in a `--variant`: the editor moves words that were spoken, it does not create speech. Pass the whole sentence, as the editor moves whole sentences. If the transcript came from `reel-editor`, the line's number works too (`--hook 4`).
 
 ## What this cannot tell you
 
-Nobody can tell from a line of text how a video will do. This skill makes openings clearer, more specific and more honest, and gives a reasoned pick. Which one works is found out by posting, which is why the output names a runner-up to test. `references/kinds.md` describes the small study behind the six ways in and what it does and does not show.
+Nobody can tell from a line of text how a video will do. This skill makes openings clearer, more specific and more honest, and gives a reasoned pick. The advice here is craft, not measurement. Which opening works is found out by posting, which is why the output names a runner-up to test. `references/kinds.md` describes the small study behind the six ways in and what it does and does not show.
 
 ## More
 
