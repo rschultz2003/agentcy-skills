@@ -48,5 +48,5 @@ Kept as a record. Where a version 2 note below covers the same ground, the versi
 - **Caption timing reports the typical offset, the nine in ten figure and the largest, by name**: The first version called its 90th percentile the worst.
 - **Output frame rate is the standard rate nearest the source**: A phone clip reported as 29.994 was written at 29.994, and 29.97 as 2997/100.
 - **A number means a line everywhere, and a time is written `12.5s`**: `--overlay` read a bare number as seconds while `--hook`, `--drop` and `--zoom` read it as a line. One rule is easier to get right than two.
-- **`--no-loudness` leaves the sound untouched**: Someone who mixed their own sound does not want a rumble filter or a limiter either.
+- **`--no-loudness` applies no gain, filter or limiter**: Someone who mixed their own sound does not want a rumble filter or a limiter either. The sound is still cut and encoded again.
 - **An opening line with no sound of its own is left in place**: A stray word the speech model wrote inside a pause cannot be lifted out. Saying so beats moving nothing in silence.

@@ -269,7 +269,8 @@ def run(output: str | Path, manifest: dict[str, Any], layer_dir: str | Path) -> 
             add(
                 INFO,
                 "Loudness",
-                f"{loud['lufs']:.1f} LUFS, peak {loud['true_peak']:.1f} dB. Left as recorded.",
+                f"{loud['lufs']:.1f} LUFS, peak {loud['true_peak']:.1f} dB. "
+                "Not levelled, as asked.",
             )
         else:
             good = abs(loud["lufs"] - float(target)) <= 1.6 and loud["true_peak"] <= -0.4

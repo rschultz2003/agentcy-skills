@@ -320,8 +320,8 @@ def _overlay_tail(parts: list[str], item: dict[str, Any]) -> list[str]:
             item["mode"] = parts.pop()
             continue
         if "seconds" not in item:
-            try:
-                item["seconds"] = float(parts[-1])
+            try:  # 3 or 3s
+                item["seconds"] = float(parts[-1].lower().removesuffix("s"))
             except ValueError:
                 break
             parts.pop()
@@ -417,6 +417,12 @@ def render_one(
     work: Path, edit: dict[str, Any], out_path: Path, *, pop: bool, listen: bool = False
 ) -> dict[str, Any]:
     analysis, transcript = _load_work(work)
+    clip = Path(str(analysis.get("probe", {}).get("path", "")))
+    if clip.is_file() and analysis.get("stamp") and list(analysis["stamp"]) != _stamp(clip):
+        raise UserError(
+            f"{clip} has changed since this work folder was prepared. Run `reel.py prepare` "
+            "on it again."
+        )
     built = plan.build_plan(
         analysis, transcript["words"], edit, _envelope(work), transcript.get("language")
     )
@@ -726,7 +732,9 @@ def _parser() -> argparse.ArgumentParser:
         "--pause", type=float, help="longer pauses are shortened to this (default 0.25)"
     )
     rd.add_argument("--keep-fillers", action="store_true", help="keep um and uh")
-    rd.add_argument("--no-loudness", action="store_true", help="leave the volume as recorded")
+    rd.add_argument(
+        "--no-loudness", action="store_true", help="apply no levelling, filter or limiter"
+    )
     rd.add_argument("--no-motion", action="store_true", help="captions appear without the pop-in")
     rd.add_argument("--font", help="path to a .ttf or .otf to use instead of the bundled fonts")
     rd.add_argument(
@@ -917,6 +925,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"reel.py: {exc}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as exc:
+        if os.environ.get("REEL_DEBUG"):
+            raise
         print(
             f"reel.py: the Python package '{exc.name}' is missing. Run `reel.py doctor` for the "
             "install command.",

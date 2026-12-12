@@ -8,7 +8,7 @@ No recorded footage is in this repository, and none is needed for the tests kept
 
 The measurements below used three extra clips made for this purpose and kept out of the repository:
 
-- **talk**: 46 seconds, 1920x1080, a still drawing of a presenter placed 70% of the way across the frame, with computer-generated speech: twelve sentences, long pauses between them, and three fillers.
+- **talk**: 46 seconds, 1920x1080, a still photograph of a person placed 70% of the way across the frame (the public-domain sample portrait that ships with the scikit-image library), with computer-generated speech: twelve sentences, long pauses between them, and three fillers. The picture does not move.
 - **noisy**: the same speech in a vertical frame with steady background noise at -45 dB.
 - **long**: the talk clip six times over, 4 minutes 36 seconds.
 
@@ -43,7 +43,7 @@ It also found real faults. These were fixed, and each now has a test:
 - A title of 18 words or more made the layout search run for minutes. Long titles are now laid out directly and one that cannot fit the frame is refused with a message.
 - One emoji in a title swapped the whole title into a fallback font that lacked the Latin letters. A character the fonts lack is now left off, with a note, and the style's font is kept.
 - A `#` or `?` in a folder name broke every render with captions. Layer files are now passed to ffmpeg by bare name from inside their own folder.
-- `--no-loudness` did nothing. It now leaves the sound exactly as recorded.
+- `--no-loudness` did nothing. It now applies no gain, filter or limiter.
 - The check printed "ok" for a title and captions it could not verify when its working files were missing. It now says it could not check.
 - The caption timing line called its 90th percentile the "worst". It now reports the typical offset, the nine in ten figure and the largest, each by name.
 - A line moved to the front kept its own ums and pauses. It is now tightened like everything else.
@@ -67,12 +67,13 @@ A third agent then checked the fixes against the review, by running each fault's
 - `"loudness": true` in a choices file was read as a target of 1 LUFS and made the sound far too loud. It now means the usual target, and a value that is not a sensible target is refused.
 - Speech options given with a work folder were ignored in silence. They now prepare the clip again, or say that they could not.
 - A number meant a line for `--hook`, `--drop` and `--zoom` but a time for `--overlay`. A number now means a line everywhere, and a time is written `12.5s`.
-- With `--no-loudness` the rumble filter and the limiter still ran. Nothing touches the sound now.
+- With `--no-loudness` the rumble filter and the limiter still ran. Neither does now. The sound is still cut, joined with short fades and encoded again, and a mono recording is written as stereo at the same loudness, so its peak reads 3 dB lower.
+- Rendering from a work folder after its clip had been replaced by a different file used the old analysis. It now says to prepare the clip again.
 - A damaged work folder printed an error without naming the file.
 
 ## The tests kept with the code
 
-- 95 unit tests for the cutting, caption, layout, drawing and face-detection logic. They need numpy, Pillow and onnxruntime.
+- 96 unit tests for the cutting, caption, layout, drawing and face-detection logic. They need numpy, Pillow and onnxruntime.
 - 20 end-to-end tests that build clips, run the real pipeline through ffmpeg and inspect the result. Among them: an off-centre speaker, steady noise cut as tightly as quiet, an overlay that shows only when scheduled, a clip used as an overlay, a clip with no face, a clip with no sound, pixels that are not square, folder names with `#` and `?`, three frame rates, sound longer and shorter than the picture, a title measured against the face in the finished frame, a check that fails when the title is missing and declines to pass what it cannot see, a choices file with several versions in one run, the setup check, and a spoken clip with a moved line, a dropped line, a vocabulary hint and the caption timing check.
 - 36 tests for the research counts and repository rules.
 
@@ -80,7 +81,7 @@ Run them with `bash scripts/run_tests.sh` and `bash scripts/run_tests.sh --pipel
 
 ## Not tested
 
-- **Real footage of real people.** None has been run. Every presenter in these tests is a still drawing. Moving speakers, glasses, hats, low light, two-camera cuts and shaky handheld shots are all untried.
+- **Real footage of real people.** No video of a person has been run. The stand-ins are one still photograph and drawings. Moving speakers, glasses, hats, low light, two-camera cuts and shaky handheld shots are all untried.
 - **Real voices.** All speech in these tests is computer-generated. A real speaker's ums are often left out of the transcript by the speech model, and an um it does not write down is not removed.
 - **Music, traffic or other changing sound under the voice.** Only steady noise was tested, down to about 12 dB below the voice.
 - **macOS and Windows.** Everything above ran on Linux.

@@ -462,7 +462,7 @@ def build(
     graph.append(f"{current}format=yuv420p[vout]")
     if has_audio:
         if plan.get("edit", {}).get("loudness") is False:
-            graph.append("[acat]anull[aout]")  # asked to leave the sound exactly as recorded
+            graph.append("[acat]anull[aout]")  # asked for no gain, filter or limiter
         else:
             gain = float(plan.get("gain_db", 0.0))
             graph.append(

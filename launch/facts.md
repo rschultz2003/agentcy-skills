@@ -47,6 +47,6 @@ Facts about the two skills, each checked against the code or against [`proof/REA
 - **Memory stays flat on long clips.** A 4 minute 36 second clip with 73 cuts rendered with ffmpeg at 420 MB.
 - **It was reviewed before release.** An independent reviewer was asked to break it, and a second agent then checked the fixes. Between them they found more than twenty faults, listed with their fixes in `proof/README.md`.
 - **`hook-writer` needs no tools.** It returns ten openings with on-screen titles from a topic, a draft or a transcript, and marks which lines are already in the recording.
-- **Tests.** 95 unit tests and 20 end-to-end tests, run by hand before each merge, with no recorded media in the repository.
+- **Tests.** 96 unit tests and 20 end-to-end tests, run by hand before each merge, with no recorded media in the repository.
 
 Limits to state alongside any of the above: tested on Linux with generated clips and computer-generated speech. Not yet run on real footage of real people, on real voices, on macOS or Windows, on real HDR recordings, or in languages other than English. An um the speech model does not hear is not removed.

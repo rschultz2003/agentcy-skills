@@ -28,7 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "overlays": [],
     "zooms": [],
     "punch_cuts": False,
-    "loudness": -14.0,  # False leaves the volume as recorded
+    "loudness": -14.0,  # False means no gain, filter or limiter
     "font": None,
 }
 LEAD_PAD = 0.08
@@ -37,7 +37,7 @@ TAIL_PAD = 0.35
 
 LOUDNESS_HELP = (
     "`loudness` is a target between -30 and -8 LUFS, such as -14. Use false (--no-loudness) "
-    "to leave the sound as recorded."
+    "for no levelling."
 )
 _TIME = re.compile(r"\s*(\d+(?:\.\d+)?)\s*s\s*", re.IGNORECASE)  # "12.5s"
 _DECIMAL = re.compile(r"\s*\d+\.\d+\s*")
@@ -80,6 +80,10 @@ def merged_edit(edit: dict[str, Any] | None) -> dict[str, Any]:
             "Pauses are shortened to `pause` (--pause), which must be at least 0.05 seconds and "
             "no longer than `max_pause` (--max-pause)."
         )
+    try:
+        out["title_seconds"] = float(out["title_seconds"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("`title_seconds` (--title-seconds) must be a number of seconds.") from exc
     if out["loudness"] is True:  # "yes, level it" means the usual target
         out["loudness"] = DEFAULTS["loudness"]
     if out["loudness"] is not False:
