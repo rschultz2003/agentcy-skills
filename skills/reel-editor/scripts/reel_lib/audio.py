@@ -217,6 +217,17 @@ def settle_words(
                 start, end = max(after[0], after[1] - length), after[1]
         settled.append({**word, "start": round(start, 3), "end": round(max(end, start + 0.02), 3)})
     for prev, cur in zip(settled, settled[1:]):
+        # The model sometimes squeezes a word into a few hundredths of a second at the end
+        # of the stretch it really took. If unclaimed sound sits just before it, with no
+        # pause in between, that sound is the word: give it back.
+        squeezed = cur["end"] - cur["start"] < 0.1
+        gap = cur["start"] - prev["end"]
+        if squeezed and gap > 0.15:
+            silent = any(min(b, cur["start"]) - max(a, prev["end"]) > 0.05 for a, b in pauses)
+            if not silent:
+                want = min(gap, 0.07 * len(str(cur["text"]).strip()) + 0.12)
+                cur["start"] = round(cur["start"] - want, 3)
+    for prev, cur in zip(settled, settled[1:]):
         if cur["start"] < prev["start"]:
             cur["start"] = prev["start"]
             cur["end"] = max(cur["end"], cur["start"] + 0.02)

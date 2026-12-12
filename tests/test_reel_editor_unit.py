@@ -6,7 +6,6 @@ A missing dependency fails the run on purpose. A skipped test would look like a 
 
 from __future__ import annotations
 
-import argparse
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +14,17 @@ from tests import reel_fixtures as fx
 
 if not fx.MISSING:
     import reel  # noqa: E402
-    from reel_lib import audio, check, draw, faces, layout, media, plan, render  # noqa: E402
+    from reel_lib import (  # noqa: E402
+        audio,
+        check,
+        draw,
+        faces,
+        layout,
+        media,
+        plan,
+        render,
+        speech,
+    )
     from reel_lib import words as wordlib  # noqa: E402
 
 
@@ -124,6 +133,16 @@ class TestWords(unittest.TestCase):
         ]
         self.assertEqual([c["text"] for c in wordlib.build_cues(out)], ["one", "two", "nine"])
 
+    def test_a_caption_that_would_flash_borrows_time_from_the_next(self) -> None:
+        out = [
+            {"text": "pricing.", "start": 1.0, "end": 1.1, "src": 0},
+            {"text": "Most", "start": 1.1, "end": 1.5, "src": 1},
+            {"text": "freelancers", "start": 1.5, "end": 2.4, "src": 2},
+        ]
+        cues = wordlib.build_cues(out)
+        self.assertGreaterEqual(cues[0]["end"] - cues[0]["start"], 0.28)
+        self.assertEqual(cues[1]["start"], cues[0]["end"])
+
     def test_caption_times_are_ordered_and_never_overlap(self) -> None:
         cues = self._cues(
             "A fairly ordinary sentence. Followed by another one, with a comma in it."
@@ -196,6 +215,19 @@ class TestAudio(unittest.TestCase):
         for prev, cur in zip(settled, settled[1:]):
             self.assertLessEqual(prev["end"], cur["start"])
         self.assertEqual(words[0]["start"], 0.82, "the input must not be changed")
+
+    def test_a_word_squeezed_to_nothing_gets_its_sound_back(self) -> None:
+        # The model gave "pricing" two hundredths of a second, half a second late.
+        words = [
+            fx.word("about", 4.0, 4.3),
+            fx.word("pricing", 5.07, 5.09),
+            fx.word("your", 5.1, 5.3),
+        ]
+        settled = audio.settle_words(words, [(0.0, 3.9), (6.0, 7.0)], 7.0)
+        self.assertLess(settled[1]["start"], 4.6)
+        self.assertGreaterEqual(settled[1]["start"], settled[0]["end"])
+        apart = audio.settle_words(words, [(0.0, 3.9), (4.35, 5.0), (6.0, 7.0)], 7.0)
+        self.assertGreaterEqual(apart[1]["start"], 5.0, "a real pause before it is left alone")
 
     def test_transcript_gaps_stand_in_when_audio_cannot_show_pauses(self) -> None:
         words = [fx.word("one", 0.0, 0.4), fx.word("two", 2.0, 2.4), fx.word("three", 2.5, 2.9)]
@@ -372,8 +404,10 @@ class TestPlan(unittest.TestCase):
 
     def test_overlays_and_zooms_follow_the_phrase_to_its_new_time(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            picture = Path(tmp) / "chart.png"
-            picture.write_bytes(b"not read at planning time")
+            from PIL import Image
+
+            picture = Path(tmp) / "chart@2x.png"
+            Image.new("RGB", (64, 36), (20, 200, 60)).save(picture)
             built = self._plan(
                 drop=["so, hey everyone, welcome back"],
                 overlays=[{"file": str(picture), "at": "I doubled my income", "seconds": 2.0}],
@@ -391,6 +425,91 @@ class TestPlan(unittest.TestCase):
     def test_loudness_gain_aims_at_the_target(self) -> None:
         self.assertEqual(self._plan()["gain_db"], 6.0)
         self.assertEqual(self._plan(loudness=-16)["gain_db"], 4.0)
+
+    def test_loudness_can_be_left_as_recorded(self) -> None:
+        untouched = self._plan(loudness=False)
+        self.assertEqual(untouched["gain_db"], 0.0)
+        self.assertIs(untouched["edit"]["loudness"], False)
+
+    def test_lines_can_be_given_by_their_number_in_the_transcript(self) -> None:
+        built = self._plan(hook="3", drop=[1, "4"])
+        spoken = self._spoken(built)
+        self.assertTrue(spoken.startswith("I doubled my"), spoken)
+        self.assertNotIn("welcome", spoken)
+        self.assertNotIn("exactly", spoken)
+        self.assertIn("Most people charge", spoken)
+        self.assertEqual(built["stats"]["lines_dropped"], 2)
+        self.assertTrue(any("9" in w for w in self._plan(drop=["9"])["warnings"]))
+
+    def test_a_short_phrase_that_is_a_whole_line_matches_that_line(self) -> None:
+        words, _ = fx.timed_words("We tried it, and it failed. And. Then we tried again.", 0.0)
+        built = plan.build_plan(fx.analysis(6.0, []), words, {"drop": ["And"]})
+        self.assertEqual(self._spoken(built), "We tried it, and it failed. Then we tried again.")
+
+    def test_part_of_a_sentence_as_the_hook_moves_the_whole_sentence(self) -> None:
+        built = self._plan(hook="Most people charge by the hour")
+        spoken = self._spoken(built)
+        self.assertTrue(spoken.startswith("Most people charge by the hour, and that is a mistake."))
+        self.assertEqual(spoken.count("mistake"), 1)
+        self.assertTrue(any("widened to the whole sentence" in w for w in built["warnings"]))
+
+    def test_a_moved_line_is_tightened_like_any_other(self) -> None:
+        # The opening line has an um and a long pause inside it. Neither should survive.
+        words = [
+            fx.word("Welcome", 0.5, 0.9),
+            fx.word("back.", 0.95, 1.4),
+            fx.word("First,", 3.0, 3.4),
+            fx.word("um,", 3.45, 3.8),
+            fx.word("price", 3.85, 4.2),
+            fx.word("the", 6.2, 6.4),
+            fx.word("outcome.", 6.45, 7.0),
+        ]
+        pauses = [(0.0, 0.45), (1.45, 2.95), (4.25, 6.15), (7.05, 8.0)]
+        # The two second pause splits the line in two in the printed transcript: lines 2 and 3.
+        built = plan.build_plan(fx.analysis(8.0, pauses), words, {"hook": "2-3"})
+        front = [seg for seg in built["segments"] if seg["hook"]]
+        self.assertEqual(self._spoken(built), "First, price the outcome. Welcome back.")
+        self.assertEqual(built["stats"]["fillers_removed"], 1)
+        self.assertEqual(len(front), 3, "cut at the um and again at the pause")
+        self.assertTrue(all(seg["hook"] for seg in built["segments"][:3]))
+        pause_left = front[2]["start"] - front[1]["end"]
+        self.assertAlmostEqual(pause_left, (6.15 - 4.25) - 0.25, delta=0.1)
+
+    def test_a_zoom_never_runs_across_a_moved_line(self) -> None:
+        built = self._plan(
+            hook="3", zooms=["that is a mistake. I doubled my income the month I stopped"]
+        )
+        self.assertEqual(len(built["zooms"]), 1)
+        self.assertLess(built["zooms"][0]["end"] - built["zooms"][0]["start"], 3.0)
+
+    def test_fillers_are_only_removed_from_english(self) -> None:
+        words, _ = fx.timed_words("Er sagt, er kommt um acht.", 0.2)
+        german = plan.build_plan(fx.analysis(4.0, []), words, {}, None, "de")
+        self.assertEqual(self._spoken(german), "Er sagt, er kommt um acht.")
+        english = plan.build_plan(fx.analysis(4.0, []), words, {}, None, "en")
+        self.assertNotIn("um", self._spoken(english))
+
+    def test_choices_in_the_wrong_shape_are_explained_not_crashed_on(self) -> None:
+        self.assertEqual(plan.merged_edit({"drop": "one line"})["drop"], ["one line"])
+        self.assertEqual(plan.merged_edit({"max_pause": 0.2})["pause"], 0.12)
+        for bad in (["a list"], {"overlays": ["chart.png@phrase"]}, {"font": "/nowhere/font.ttf"},
+                    {"max_pause": "long"}, {"pause": 0.5, "max_pause": 0.3}):  # fmt: skip
+            with self.assertRaises(ValueError, msg=str(bad)):
+                plan.merged_edit(bad)
+
+    def test_an_unreadable_overlay_is_left_out_with_a_note(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = Path(tmp) / "broken.png"
+            broken.write_bytes(b"this is not a picture")
+            built = self._plan(overlays=[{"file": str(broken), "at": "welcome back"}])
+        self.assertEqual(built["overlays"], [])
+        self.assertTrue(any("not a picture or video" in w for w in built["warnings"]))
+
+    def test_an_emoji_in_the_title_is_reported_and_left_off(self) -> None:
+        built = self._plan(title="Stop billing by the hour \U0001f525")
+        self.assertEqual(built["title"]["text"], "Stop billing by the hour")
+        self.assertTrue(built["title"]["own_font"])
+        self.assertTrue(any("Emoji are not supported" in w for w in built["warnings"]))
 
     def test_unknown_options_and_styles_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -413,7 +532,7 @@ class TestPlan(unittest.TestCase):
             {"title": "Stop billing by the hour"},
         )
         self.assertEqual(roomy["title"]["place"], "top")
-        self.assertFalse(roomy["title"]["hits_face"])
+        self.assertTrue(roomy["title"]["clear"])
         self.assertLess(roomy["title"]["bottom"], 0.42 * 1920)
         cramped = plan.build_plan(
             fx.analysis(self.duration, self.pauses, face=fx.face(top=0.14, bottom=0.36)),
@@ -421,6 +540,7 @@ class TestPlan(unittest.TestCase):
             {"title": "Stop billing by the hour"},
         )
         self.assertEqual(cramped["title"]["place"], "under")
+        self.assertTrue(cramped["title"]["clear"])
         self.assertGreater(cramped["title"]["top"], 0.36 * 1920)
         self.assertGreaterEqual(cramped["caption_centre"], cramped["title"]["bottom"] + 150)
         self.assertEqual(cramped["title"]["end"], 4.0)
@@ -483,16 +603,56 @@ class TestDraw(unittest.TestCase):
             self.assertGreaterEqual(left, layout.SAFE_SIDE - 20, style)
             self.assertLessEqual(right, 1080 - layout.SAFE_SIDE + 20, style)
 
-    def test_a_title_that_cannot_fit_is_reported(self) -> None:
+    def test_a_title_too_long_for_the_frame_is_refused_quickly(self) -> None:
+        import time
+
         framing = layout.choose_framing(1080, 1920, fx.face(top=0.42, bottom=0.62))
-        placed = draw.title_layout(" ".join(["extraordinarily"] * 14), "punch", framing)
-        self.assertFalse(placed["fits"])
+        started = time.time()
+        for style in draw.STYLES:
+            with self.assertRaises(draw.TitleTooLong):
+                draw.title_layout(" ".join(["extraordinarily"] * 40), style, framing)
+        self.assertLess(time.time() - started, 2.0, "laying out a long title must not hang")
+
+    def test_a_long_but_possible_title_stays_inside_the_frame(self) -> None:
+        framing = layout.choose_framing(1080, 1920, fx.face(top=0.42, bottom=0.62))
+        text = "The one pricing mistake that nearly every new freelancer makes in year one"
+        for style in draw.STYLES:
+            placed = draw.title_layout(text, style, framing)
+            self.assertLessEqual(len(placed["lines"]), 3, style)
+            self.assertLessEqual(placed["size"], draw.STYLES[style]["title"]["size"], style)
+            image, _bbox = draw.title_image(placed, style)
+            left, top, right, bottom = image.getbbox()
+            self.assertGreaterEqual(left, 40, style)
+            self.assertLessEqual(right, 1040, style)
+            self.assertGreaterEqual(top, layout.SAFE_TOP, style)
+            self.assertLessEqual(bottom, layout.SAFE_BOTTOM, style)
+
+    def test_title_lines_are_balanced_not_stranded(self) -> None:
+        font = draw.pick_font(draw.STYLES["clean"]["title"], 74, "x")[0]
+        words = "The pricing mistake most freelancers make".split()
+        for width in (700, 832):
+            lines = draw._balanced_lines(font, words, width, 3)
+            self.assertEqual(" ".join(lines).split(), words)
+            self.assertGreater(min(len(line.split()) for line in lines), 1, lines)
+        self.assertIsNone(draw._balanced_lines(font, words, 300, 3))
+
+    def test_an_emoji_is_left_out_and_the_style_font_is_kept(self) -> None:
+        spec = draw.STYLES["punch"]["title"]
+        text = "Stop billing by the hour \U0001f525"
+        self.assertEqual(draw.clean_text(text, spec), "Stop billing by the hour")
+        self.assertEqual(draw.left_out(text, spec), ["\U0001f525"])
+        self.assertTrue(draw.uses_own_font(text, spec))
+        framing = layout.choose_framing(1080, 1920, fx.face(top=0.42, bottom=0.62))
+        placed = draw.title_layout(text, "punch", framing)
+        self.assertEqual(placed["text"], "STOP BILLING BY THE HOUR")
+        self.assertEqual(placed["font"], "Anton-Regular.ttf")
 
     def test_text_no_font_can_draw_is_reported_instead_of_shown_as_boxes(self) -> None:
         spec = draw.STYLES["clean"]["caption"]
         self.assertTrue(draw.can_draw("Plain words, déjà vu", spec))
         original = draw._system_font_for
-        draw._system_font_for = lambda sample: None
+        draw._system_font_for = lambda needed: None
+        draw._font_choice.cache_clear()
         try:
             self.assertFalse(draw.can_draw("日本語", spec))
             words = [fx.word("日本語", 0.2, 0.8)]
@@ -500,6 +660,7 @@ class TestDraw(unittest.TestCase):
             self.assertTrue(any("--font" in w for w in built["warnings"]))
         finally:
             draw._system_font_for = original
+            draw._font_choice.cache_clear()
 
     def test_card_keeps_its_shape_and_stays_above_the_captions(self) -> None:
         geometry = draw.card_geometry(1600, 900, centre_y=700, lowest=1100)
@@ -596,7 +757,7 @@ class TestRenderCommand(unittest.TestCase):
         cmd, _ = render.build(built, self.work, self.work / "long.mp4")
         self.assertNotIn("-filter_complex", cmd)
         flag = next(c for c in cmd if c in ("-/filter_complex", "-filter_complex_script"))
-        graph_file = Path(cmd[cmd.index(flag) + 1])
+        graph_file = self.work / "renders" / "long" / "layers" / cmd[cmd.index(flag) + 1]
         self.assertIn("concat=n=", graph_file.read_text(encoding="utf-8"))
         self.assertEqual(cmd.count("/tmp/source.mp4"), 1)
 
@@ -615,6 +776,36 @@ class TestRenderCommand(unittest.TestCase):
 
 
 @unittest.skipIf(fx.MISSING, fx.INSTALL_HINT)
+class TestSmallThings(unittest.TestCase):
+    def test_output_frame_rate_is_a_standard_one(self) -> None:
+        self.assertEqual(media.output_fps(29.994), 30.0)
+        self.assertEqual(media.fps_arg(media.output_fps(29.97)), "30000/1001")
+        self.assertEqual(media.fps_arg(media.output_fps(23.976)), "24000/1001")
+        self.assertEqual(media.fps_arg(media.output_fps(120.0)), "60")
+        self.assertEqual(media.fps_arg(media.output_fps(15.0)), "24")
+        self.assertEqual(media.fps_arg(media.output_fps(25.0)), "25")
+
+    def test_a_vocabulary_hint_always_ends_in_a_full_stop(self) -> None:
+        # Without it the speech model stops writing full stops and every sentence break is lost.
+        self.assertEqual(speech._prompt("Postgres, Supabase"), "Postgres, Supabase.")
+        self.assertEqual(speech._prompt("Postgres. "), "Postgres.")
+        self.assertIsNone(speech._prompt(None))
+        self.assertIsNone(speech._prompt("  "))
+
+    def test_playlist_and_layers_are_named_without_their_folder(self) -> None:
+        # ffmpeg reads "#" and "?" in a playlist's path as the end of the path.
+        words, pauses, duration = _talk()
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "take #2 what?"
+            built = plan.build_plan(fx.analysis(duration, pauses), words, {"title": "A title"})
+            cmd, _manifest = render.build(built, work, work / "out.mp4")
+            inputs = [cmd[i + 1] for i, part in enumerate(cmd) if part == "-i"]
+            self.assertIn("captions.ffconcat", inputs)
+            self.assertIn("title.png", inputs)
+            self.assertEqual([i for i in inputs if "#" in i], [])
+
+
+@unittest.skipIf(fx.MISSING, fx.INSTALL_HINT)
 class TestCheckAndCli(unittest.TestCase):
     def _report(self):
         return {
@@ -628,21 +819,23 @@ class TestCheckAndCli(unittest.TestCase):
         }
 
     def test_caption_sync_result_is_folded_into_the_verdict(self) -> None:
-        good = check.add_sync(
-            self._report(), {"matched": 48, "words": 50, "median": 0.02, "worst": 0.1}
-        )
+        def sync(**changes):
+            base = {"matched": 48, "words": 50, "median": 0.02, "most": 0.1, "largest": 0.2,
+                    "largest_word": "pricing", "largest_at": 5.1}  # fmt: skip
+            return {**base, **changes}
+
+        good = check.add_sync(self._report(), sync())
         self.assertEqual(
             [i["name"] for i in good["items"]], ["Format", "Captions", "Sync", "Loudness"]
         )
         self.assertEqual(good["verdict"], "ok")
-        late = check.add_sync(
-            self._report(), {"matched": 48, "words": 50, "median": 0.6, "worst": 0.9}
-        )
-        self.assertEqual(late["verdict"], "fail")
-        unheard = check.add_sync(
-            self._report(), {"matched": 10, "words": 50, "median": 0.0, "worst": 0.0}
-        )
-        self.assertEqual(unheard["verdict"], "look")
+        self.assertIn("largest 0.20s", good["items"][2]["detail"])
+        self.assertEqual(check.add_sync(self._report(), sync(median=0.6))["verdict"], "fail")
+        self.assertEqual(check.add_sync(self._report(), sync(most=0.5))["verdict"], "fail")
+        one_off = check.add_sync(self._report(), sync(largest=0.55))
+        self.assertEqual(one_off["verdict"], "look")
+        self.assertIn('"pricing" near 5.1s', one_off["items"][2]["detail"])
+        self.assertEqual(check.add_sync(self._report(), sync(matched=10))["verdict"], "look")
         self.assertEqual(check.add_sync(self._report(), None)["verdict"], "ok")
 
     def test_layer_visibility_compares_pixels_at_the_right_place(self) -> None:
@@ -665,6 +858,10 @@ class TestCheckAndCli(unittest.TestCase):
             {"file": "chart.png", "at": "three packages", "seconds": 2.5, "mode": "card"},
         )
         self.assertEqual(reel._parse_overlay("b.mp4@12.5")["at"], 12.5)
+        self.assertEqual(
+            reel._parse_overlay("shot@2x.png@biggest mistake@3"),
+            {"file": "shot@2x.png", "at": "biggest mistake", "seconds": 3.0},
+        )
         with self.assertRaises(reel.UserError):
             reel._parse_overlay("chart.png")
         args = reel._parser().parse_args(
@@ -737,7 +934,7 @@ class TestCheckAndCli(unittest.TestCase):
     def test_cli_reports_a_missing_clip_without_a_traceback(self) -> None:
         self.assertEqual(reel.main(["prepare", "/nowhere/clip.mp4"]), 1)
         self.assertEqual(reel.main(["check", "/nowhere/out.mp4"]), 1)
-        self.assertIsInstance(reel._parser(), argparse.ArgumentParser)
+        self.assertEqual(reel.main(["render", "/nowhere/clip.mp4", "--title", "T"]), 1)
 
 
 if __name__ == "__main__":

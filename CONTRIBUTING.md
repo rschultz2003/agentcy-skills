@@ -42,7 +42,9 @@ bash scripts/run_tests.sh              # unit and hygiene tests
 bash scripts/run_tests.sh --pipeline   # end-to-end tests, need ffmpeg
 ```
 
-The `reel-editor` tests need `numpy`, `pillow` and `onnxruntime`. If your `python3` does not have them, `run_tests.sh` builds a small virtual environment in the temp folder once and reuses it. A missing dependency fails the run on purpose: a skipped test would look like a pass.
+`scripts/verify.sh` is the maintainer's gate and is written for macOS. On Linux, run the two commands above and `bash scripts/run_ruff.sh` instead, or set `VERIFY_LOCK_DIR` to a folder you can write to.
+
+The `reel-editor` tests need `numpy`, `pillow` and `onnxruntime`. If your `python3` does not have them, `run_tests.sh` builds a small virtual environment in the temp folder once and reuses it. A missing dependency fails the run on purpose: a skipped test would look like a pass. The one exception is the spoken end-to-end test, which needs a text-to-speech command (`espeak-ng`, the macOS `say`, or `piper`) and the speech model, and prints why it was skipped when either is missing.
 
 The end-to-end tests build every clip they use from a drawn presenter and shaped noise (`tests/reel_fixtures.py`). Keep it that way. A test that needs a recorded clip cannot be committed.
 

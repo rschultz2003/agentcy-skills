@@ -20,7 +20,7 @@ Plain factual reference for `rschultz2003/agentcy-skills`. Every count below mat
 ### 1. Selection bias and survivor bias (gathered by AI agents, weighted to large accounts)
 
 - **Criticism:** The 81 videos were gathered and labelled by AI agents from public listing sites, search results, and API queries rather than randomly sampled or coded by a person, and 56 of 81 come from accounts with 50k+ followers where existing audience size and name recognition are possible confounders that the study did not measure. 9 of the 81 have under 100,000 views, and 5 of the 25 small-account rows are not independent small creators (3 belong to one creator with a much larger audience on other platforms, 2 to sister accounts of a show with 684,389 followers).
-- **Honest answer:** That limitation is real and stated up front in `README.md` and `research/METHOD.md`. It is why every core count is broken out separately for the 25 small-account (<50k) breakouts, why the study added a paired within-creator comparison against 47 of those same small creators' ordinary Reels, and why the repository describes only what these 81 viral videos have in common rather than claiming a representative sample of all short-form video.
+- **Honest answer:** That limitation is real and stated up front in `research/README.md` and `research/METHOD.md`. It is why every core count is broken out separately for the 25 small-account (<50k) breakouts, why the study added a paired within-creator comparison against 47 of those same small creators' ordinary Reels, and why the repository describes only what these 81 viral videos have in common rather than claiming a representative sample of all short-form video.
 
 ### 2. Incomplete ordinary-video coverage and unmeasured frame-accurate timing
 
@@ -39,13 +39,14 @@ Facts about the two skills, each checked against the code or against [`proof/REA
 - **One command.** `reel.py render CLIP` cuts, frames, titles, captions, levels the sound and checks the result. Version 1 took eleven scripts.
 - **Local and free.** Nothing is uploaded, no API key is needed, and the only download is a speech model of about 460 MB, once.
 - **It finds the speaker.** A bundled face detector crops a wide shot around the person wherever they stand. In testing, a speaker 70% of the way across the frame stayed in frame in 6 of 6 sampled frames. Version 1 cropped that speaker out.
-- **It cuts a noisy room as tightly as a quiet one.** 18.5 seconds removed from a test clip with background noise, against 18.1 from the same speech in silence. Version 1 removed 0.74 seconds from the noisy one.
-- **Captions stay in sync after cuts.** With one line moved to the front and two dropped, 64 of 66 caption words were heard within a second of their caption, with a typical offset of 0.01 seconds.
+- **Steady room noise does not hide the pauses.** 18.5 seconds removed from a test clip with steady background noise, against 18.1 from the same speech in silence. Version 1 removed 0.74 seconds from the noisy one. Music and traffic were not tested.
+- **Captions stay timed to the speech after cuts.** With one line moved to the front and two dropped, 64 of 66 caption words were heard within a second of their caption: typical offset 0.01 seconds, nine in ten within 0.04, largest 0.12 (measured with the same speech model, on computer-generated speech).
 - **Captions never run across the end of a sentence.** 0 of 29 in the test edit. Version 1 had 9 of 27.
 - **It checks its own work.** Every render ends with a report measured from the finished file, and `--listen` transcribes the result to confirm the captions match what is heard.
 - **Three looks** with open-licence fonts bundled, so output is the same on every machine.
-- **Memory stays flat on long clips.** A 4 minute 36 second clip with 73 cuts rendered with ffmpeg at 432 MB.
+- **Memory stays flat on long clips.** A 4 minute 36 second clip with 73 cuts rendered with ffmpeg at 420 MB.
+- **It was reviewed before release.** An independent reviewer was asked to break it and found fourteen faults, listed with their fixes in `proof/README.md`.
 - **`hook-writer` needs no tools.** It returns ten openings with on-screen titles from a topic, a draft or a transcript, and marks which lines are already in the recording.
-- **Tests.** 64 unit tests and 9 end-to-end tests run on every change, with no recorded media in the repository.
+- **Tests.** 82 unit tests and 18 end-to-end tests, run by hand before each merge, with no recorded media in the repository.
 
-Limits to state alongside any of the above: tested on Linux with generated clips and computer-generated speech. Not yet run on a range of real footage, on macOS or Windows, on HDR recordings, or in languages other than English.
+Limits to state alongside any of the above: tested on Linux with generated clips and computer-generated speech. Not yet run on real footage of real people, on real voices, on macOS or Windows, on real HDR recordings, or in languages other than English. An um the speech model does not hear is not removed.

@@ -164,7 +164,7 @@ def main() -> int:
         shown = plan["overlays"][0]
 
         # 1. before and after
-        sheet = Image.new("RGB", (2000, 800), BACKDROP)
+        sheet = Image.new("RGB", (2000, 860), BACKDROP)
         pen = ImageDraw.Draw(sheet)
         _label(pen, (80, 60), "Raw clip", 44, INK)
         _label(
@@ -174,28 +174,44 @@ def main() -> int:
         sheet.paste(raw, (80, 215), mask)
         pen.line([(925, 440), (1005, 440)], fill=MUTED, width=6)
         pen.polygon([(1005, 420), (1041, 440), (1005, 460)], fill=MUTED)
-        _label(pen, (1090, 60), "After one command", 44, INK)
-        _label(pen, (1090, 116), f"{plan['duration']:.0f} seconds, vertical, checked", 28, MUTED)
+        _label(pen, (1090, 60), "Finished video", 44, INK)
+        _label(pen, (1090, 116), f"{plan['duration']:.0f} seconds, vertical, pauses cut", 28, MUTED)
         moments = [
             (0.5, "Strongest line first"),
-            (_time_of(plan, "First"), "Captions in sync"),
+            (_time_of(plan, "First"), "Captions under the speaker"),
             ((shown["start"] + shown["end"]) / 2, "Your pictures on cue"),
         ]
         for n, (at, text) in enumerate(moments):
             tile, mask = _rounded(media.grab_frame(outs["clean"], at), (270, 480), 26)
             left = 1090 + n * 300
             sheet.paste(tile, (left, 200), mask)
-            _label(pen, (left + 135, 720), text, 22, MUTED, "ma")
+            _label(pen, (left + 135, 720), text, 20, MUTED, "ma")
+        _label(
+            pen,
+            (80, 800),
+            "Generated demo: a drawn presenter and a scripted transcript. "
+            "The frames are real output of reel-editor.",
+            22,
+            MUTED,
+        )
         sheet.save(DOCS / "before-after.png")
 
         # 2. the three looks, same moment
-        looks = Image.new("RGB", (1320, 760), BACKDROP)
+        looks = Image.new("RGB", (1320, 800), BACKDROP)
         pen = ImageDraw.Draw(looks)
         for n, style in enumerate(("clean", "punch", "boxed")):
             tile, mask = _rounded(media.grab_frame(outs[style], 0.7), (360, 640), 30)
             left = 60 + n * 420
             looks.paste(tile, (left, 40), mask)
             _label(pen, (left + 180, 700), style, 30, INK, "ma")
+        _label(
+            pen,
+            (660, 762),
+            "Generated demo: a drawn presenter and a scripted transcript.",
+            20,
+            MUTED,
+            "ma",
+        )
         looks.save(DOCS / "styles.png")
 
         # 3. a short moving sample

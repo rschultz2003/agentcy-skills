@@ -3,6 +3,7 @@
 
     reel.py doctor [--fix]                 check this machine, download the speech model
     reel.py prepare CLIP                   transcribe and analyse; prints the transcript
+    reel.py transcript WORK                print that transcript again
     reel.py fix WORK --replace "a=>b"      correct misheard words before captions are made
     reel.py render CLIP_OR_WORK [options]  cut, frame, title, caption, export, then check
     reel.py sheet VIDEO                    save one picture of frames from across the video
@@ -15,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
 import sys
 import tempfile
 import time
@@ -29,6 +32,7 @@ from reel_lib import (  # noqa: E402
     ANALYSIS_VERSION,
     NOTE_NO_AUDIO,
     NOTE_NO_SPEECH,
+    NOTE_NOISY,
     VERSION,
     audio,
     check,
@@ -92,7 +96,7 @@ def prepare(
     clip: Path,
     work: Path,
     *,
-    model: str,
+    model: str | None,
     language: str | None,
     vocab: str | None,
     transcript: bool = True,
@@ -102,8 +106,13 @@ def prepare(
         if not quiet:
             print(text, flush=True)
 
+    model = model or speech.DEFAULT_MODEL
     info = media.probe(clip)
     work.mkdir(parents=True, exist_ok=True)
+    try:  # corrections made to an earlier transcript of this clip are worth keeping
+        old_fixes = list(media.read_json(work / "transcript.json").get("fixes", []))
+    except (OSError, ValueError):
+        old_fixes = []
     warnings: list[str] = []
     analysis: dict[str, Any] = {
         "version": ANALYSIS_VERSION,
@@ -119,23 +128,36 @@ def prepare(
     language_found = language or "unknown"
 
     if info["has_audio"]:
+        import numpy as np
+
         say("Reading the audio...")
         samples, rate = media.read_wav(media.extract_wav(clip, work / "audio.wav"))
+        wanted = int(round(float(info["duration"]) * rate))
+        if len(samples) > wanted + rate // 4:
+            warnings.append(
+                f"The sound runs {(len(samples) - wanted) / rate:.1f}s longer than the picture. "
+                "The extra sound was left out."
+            )
+        # Line the sound up with the picture: cut what runs past it, pad what stops short.
+        samples = np.pad(samples[:wanted], (0, max(0, wanted - len(samples))))
         env = audio.envelope_db(samples, rate)
         levels = audio.measure_levels(env)
+        silent = levels.speech_db < -60.0
         analysis["levels"] = {
             "noise_db": levels.noise_db,
             "speech_db": levels.speech_db,
             "snr_db": round(levels.snr_db, 1),
             "reliable": levels.reliable,
         }
-        pauses = audio.find_pauses(env, levels)
-        if transcript:
+        pauses = [] if silent else audio.find_pauses(env, levels)
+        if transcript and not silent:
             say(f"Transcribing with the '{model}' speech model (first run loads it)...")
             result = speech.transcribe(samples, model_name=model, language=language, vocab=vocab)
             words, language_found = result["words"], result["language"]
-            if not words:
-                warnings.append(NOTE_NO_SPEECH)
+        if silent:
+            warnings.append("The sound track is silent, so nothing was transcribed or cut.")
+        elif transcript and not words:
+            warnings.append(NOTE_NO_SPEECH)
         pauses, absorbed = audio.merge_across_noises(
             pauses, [(w["start"], w["end"]) for w in words]
         )
@@ -145,15 +167,12 @@ def prepare(
             if extra:
                 pauses = sorted(pauses + extra)
                 source = "audio and transcript" if levels.reliable else "transcript"
-        if not levels.reliable:
-            warnings.append(
-                "Background sound is close to the level of the voice, so pauses were taken "
-                "from the transcript and cut more cautiously."
-            )
+        if not levels.reliable and not silent:
+            warnings.append(NOTE_NOISY)
         analysis.update(
             {"pauses": [list(p) for p in pauses], "absorbed": absorbed, "pause_source": source}
         )
-        analysis["loudness"] = media.measure_loudness(clip)
+        analysis["loudness"] = None if silent else media.measure_loudness(clip)
     else:
         warnings.append(NOTE_NO_AUDIO)
 
@@ -163,11 +182,26 @@ def prepare(
         warnings.append(
             "This is an HDR recording. It will be converted to standard colour on render."
         )
+    kept_fixes = []
+    for item in old_fixes:
+        updated = wordlib.apply_fix(words, item["find"], item["replace"])
+        if updated is None:
+            say(f'An earlier correction no longer applies: "{item["find"]}" was not heard.')
+        else:
+            words = updated
+            kept_fixes.append(item)
+            say(f'Kept your earlier correction: "{item["find"]}" -> "{item["replace"]}"')
     analysis["warnings"] = warnings
     media.write_json(work / "analysis.json", analysis)
     media.write_json(
         work / "transcript.json",
-        {"language": language_found, "model": model, "words": words, "fixes": []},
+        {
+            "language": language_found,
+            "model": model if transcript else "none",
+            "asked": {"language": language, "vocab": vocab},
+            "words": words,
+            "fixes": kept_fixes,
+        },
     )
     return work
 
@@ -209,11 +243,16 @@ def describe(work: Path) -> str:
 
     sents = wordlib.sentences(words)
     retakes = set(wordlib.possible_retakes(sents))
+    english = str(transcript.get("language") or "en").lower().startswith("en")
+    if not english:
+        lines.append("Note      Fillers such as um are only removed from English speech.")
     lines += ["", "Transcript (source times). Read it before rendering:"]
     for s in sents:
         notes = []
         fillers = [
-            w["text"] for w in words[s["first"] : s["last"] + 1] if wordlib.is_filler(w["text"])
+            w["text"]
+            for w in words[s["first"] : s["last"] + 1]
+            if english and wordlib.is_filler(w["text"])
         ]
         if fillers:
             notes.append("filler removed: " + " ".join(fillers))
@@ -221,11 +260,12 @@ def describe(work: Path) -> str:
             notes.append(f"looks like an earlier take of {s['n'] + 1}")
         tail = f"   <- {'; '.join(notes)}" if notes else ""
         lines.append(f"  {s['n']:>2}  {_clock(s['start'])}-{_clock(s['end'])}  {s['text']}{tail}")
+    folder = shlex.quote(str(work))
     lines += [
         "",
-        "Next:",
-        f'  reel.py fix "{work}" --replace "misheard words=>correct words"     (only if needed)',
-        f'  reel.py render "{work}" --title "..." [--hook "opening line"] [--drop "line to cut"]',
+        "Next (a line can be given by its number above, or by its words):",
+        f'  reel.py fix {folder} --replace "misheard words=>correct words"     (only if needed)',
+        f'  reel.py render {folder} --title "..." [--hook 4] [--drop 1] [--drop "words to cut"]',
     ]
     return "\n".join(lines)
 
@@ -258,23 +298,29 @@ def fix(work: Path, replacements: list[str]) -> list[str]:
 
 
 def _parse_overlay(text: str) -> dict[str, Any]:
-    """FILE@ANCHOR[@SECONDS][@MODE] where ANCHOR is a spoken phrase or source seconds."""
-    parts = [p.strip() for p in text.split("@")]
-    if len(parts) < 2 or not parts[0] or not parts[1]:
+    """FILE@ANCHOR[@SECONDS][@MODE] where ANCHOR is a spoken phrase or source seconds.
+
+    Read from the right, so a file name with an "@" in it (shot@2x.png) still works.
+    """
+    parts = [p.strip() for p in str(text).split("@")]
+    item: dict[str, Any] = {}
+    while len(parts) > 2 and "mode" not in item and parts[-1] in ("full", "card"):
+        item["mode"] = parts.pop()
+    if len(parts) > 2 and "seconds" not in item:
+        try:
+            item["seconds"] = float(parts[-1])
+            parts.pop()
+        except ValueError:
+            pass
+    if len(parts) > 2 and "mode" not in item and parts[-1] in ("full", "card"):
+        item["mode"] = parts.pop()
+    if len(parts) < 2 or not parts[-1] or not "@".join(parts[:-1]).strip():
         raise UserError(f'Write overlays as "file@spoken phrase" or "file@12.5". Got: {text}')
-    item: dict[str, Any] = {"file": parts[0]}
+    item["file"] = "@".join(parts[:-1])
     try:
-        item["at"] = float(parts[1])
+        item["at"] = float(parts[-1])
     except ValueError:
-        item["at"] = parts[1]
-    for extra in parts[2:]:
-        if extra in ("auto", "full", "card"):
-            item["mode"] = extra
-        else:
-            try:
-                item["seconds"] = float(extra)
-            except ValueError as exc:
-                raise UserError(f"Overlay option not understood: {extra}") from exc
+        item["at"] = parts[-1]
     return item
 
 
@@ -282,9 +328,18 @@ def _edit_from_args(args: argparse.Namespace) -> dict[str, Any]:
     edit: dict[str, Any] = {}
     if args.edit:
         try:
-            edit.update(media.read_json(Path(args.edit).expanduser()))
+            loaded = media.read_json(Path(args.edit).expanduser())
         except (OSError, json.JSONDecodeError) as exc:
             raise UserError(f"Could not read {args.edit}: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise UserError(f'{args.edit} must hold named options, such as {{"title": "..."}}.')
+        edit.update(loaded)
+    for key in ("drop", "zooms", "overlays", "variants"):  # one item may be given bare
+        if key in edit and not isinstance(edit[key], list):
+            edit[key] = [edit[key]]
+    edit["overlays"] = [
+        _parse_overlay(o) if isinstance(o, str) else o for o in edit.get("overlays", [])
+    ]
     flags = {
         "title": args.title,
         "hook": args.hook,
@@ -301,9 +356,9 @@ def _edit_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if args.zoom:
         edit["zooms"] = list(edit.get("zooms", [])) + args.zoom
     if args.overlay:
-        edit["overlays"] = list(edit.get("overlays", [])) + [
-            _parse_overlay(o) for o in args.overlay
-        ]
+        edit["overlays"] += [_parse_overlay(o) for o in args.overlay]
+    if not edit["overlays"]:
+        del edit["overlays"]
     if args.no_captions:
         edit["captions"] = False
     if args.highlight:
@@ -315,12 +370,16 @@ def _edit_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if args.punch_cuts:
         edit["punch_cuts"] = True
     if args.no_loudness:
-        edit["loudness"] = None
+        edit["loudness"] = False
     return edit
 
 
 def _variants(args: argparse.Namespace, edit: dict[str, Any]) -> list[dict[str, Any]]:
-    variants = list(edit.pop("variants", []) or [])
+    variants = []
+    for item in edit.pop("variants", []) or []:
+        if not isinstance(item, dict) or not set(item) <= {"hook", "title"}:
+            raise UserError('Each variant must look like {"hook": "...", "title": "..."}.')
+        variants.append(item)
     for text in args.variant or []:
         hook, _, title = text.partition("::")
         variants.append({"hook": hook.strip() or None, "title": title.strip() or None})
@@ -331,21 +390,25 @@ def render_one(
     work: Path, edit: dict[str, Any], out_path: Path, *, pop: bool, listen: bool = False
 ) -> dict[str, Any]:
     analysis, transcript = _load_work(work)
-    built = plan.build_plan(analysis, transcript["words"], edit, _envelope(work))
+    built = plan.build_plan(
+        analysis, transcript["words"], edit, _envelope(work), transcript.get("language")
+    )
     manifest = render.render(built, work, out_path, pop=pop)
-    report = check.run(out_path, manifest)
+    folder = render.render_dir(work, out_path)
+    report = check.run(out_path, manifest, folder / "layers")
     if listen:
         report = _listen(report, out_path, built, transcript)
-    media.write_json(render.render_dir(work, out_path) / "check.json", report)
+    media.write_json(folder / "check.json", report)
     return report
 
 
 def _listen(report: dict[str, Any], video: Path, built: dict[str, Any], transcript: dict[str, Any]):
     language = transcript.get("language")
+    model = transcript.get("model")
     sync = check.caption_sync(
         video,
         built,
-        model_name=transcript.get("model") or speech.DEFAULT_MODEL,
+        model_name=model if model not in (None, "none", "scripted") else speech.DEFAULT_MODEL,
         language=None if language in (None, "unknown") else language,
     )
     return check.add_sync(report, sync)
@@ -387,10 +450,12 @@ def contact_sheet(video: Path, out: Path, count: int = 6, work: Path | None = No
         shown = media.read_json(_find_manifest(video, work))["plan"].get("overlays", [])
     except UserError:
         shown = []
+    free = list(range(1, count))  # the first frame always stays
     for item in shown[: count - 1]:
         middle = (float(item["start"]) + float(item["end"])) / 2
-        nearest = min(range(1, count), key=lambda k: abs(times[k] - middle))
+        nearest = min(free, key=lambda k: abs(times[k] - middle))
         times[nearest] = middle
+        free.remove(nearest)
     times = sorted(min(t, max(0.0, total - 0.05)) for t in times)
 
     tile_w, gap, label_h = 360, 12, 40
@@ -418,9 +483,11 @@ def contact_sheet(video: Path, out: Path, count: int = 6, work: Path | None = No
 # ---------------------------------------------------------------- doctor
 
 
-def doctor(fix_it: bool, model: str) -> bool:
+def doctor(fix_it: bool, model: str | None) -> bool:
     import importlib.util
     import shutil
+
+    model = model or speech.DEFAULT_MODEL
 
     rows: list[tuple[bool, str, str]] = []
 
@@ -434,18 +501,18 @@ def doctor(fix_it: bool, model: str) -> bool:
     )
     for tool in ("ffmpeg", "ffprobe"):
         row(bool(shutil.which(tool)), tool, "found" if shutil.which(tool) else install_ffmpeg)
+    python = shlex.quote(sys.executable)
+    lacking: list[str] = []
     for module, pip_name in (
-        ("PIL", "pillow>=10.1"),
+        ("PIL", "pillow"),
         ("numpy", "numpy"),
         ("onnxruntime", "onnxruntime"),
         ("faster_whisper", "faster-whisper"),
     ):
         present = importlib.util.find_spec(module) is not None
-        row(
-            present,
-            pip_name.split(">")[0],
-            "installed" if present else f"python3 -m pip install '{pip_name}'",
-        )
+        if not present:
+            lacking.append(pip_name)
+        row(present, pip_name, "installed" if present else "missing (install command below)")
     row(
         all(
             (draw.FONT_DIR / n).is_file()
@@ -474,6 +541,15 @@ def doctor(fix_it: bool, model: str) -> bool:
     for ok, name, detail in rows:
         print(f"  {'[ ok ]' if ok else '[FAIL]'} {name.ljust(width)}  {detail}")
     ok = all(good for good, _, _ in rows)
+    if lacking:
+        packages = " ".join(lacking)
+        print(f"Install the missing packages with:\n  {python} -m pip install {packages}")
+        print(
+            "If pip refuses because this Python is managed by the system, use a virtual "
+            "environment instead:\n"
+            f"  python3 -m venv ~/.reel-venv && ~/.reel-venv/bin/pip install {packages}\n"
+            "  then run reel.py with ~/.reel-venv/bin/python"
+        )
     print(
         "Ready."
         if ok
@@ -524,7 +600,7 @@ def _smoke_test(model: str) -> str:
             i["name"] in ("Format", "Title") and i["level"] == check.FAIL for i in report["items"]
         ):
             raise RuntimeError("the test render did not produce a valid video")
-        return f"transcribe, render and check ran in {time.time() - started:.0f}s"
+        return f"a test clip was prepared, rendered and checked in {time.time() - started:.0f}s"
 
 
 # ---------------------------------------------------------------- cli
@@ -540,13 +616,11 @@ def _parser() -> argparse.ArgumentParser:
     doc.add_argument(
         "--fix", action="store_true", help="download the speech model if it is missing"
     )
-    doc.add_argument("--model", default=speech.DEFAULT_MODEL)
+    doc.add_argument("--model", help="speech model size to check or download (default: small)")
 
     def speech_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--work", help="work folder (default: ./reel-work/<clip name>)")
-        p.add_argument(
-            "--model", default=speech.DEFAULT_MODEL, help="speech model size (default: small)"
-        )
+        p.add_argument("--model", help="speech model size (default: small)")
         p.add_argument("--language", help="language code such as en; omit to detect")
         p.add_argument("--vocab", help="names and terms the speaker uses, to help spell them right")
 
@@ -568,21 +642,27 @@ def _parser() -> argparse.ArgumentParser:
     rd.add_argument("--edit", help="JSON file of edit choices (same names as the flags)")
     rd.add_argument("--title", help="on-screen title for the opening seconds")
     rd.add_argument(
-        "--title-seconds", type=float, help="how long the title stays (0 = whole video; default 4)"
+        "--title-seconds",
+        type=float,
+        help="how long the title stays: at least 1, or 0 for the whole video (default 4)",
     )
-    rd.add_argument("--hook", help="a line from the transcript to move to the very start")
+    rd.add_argument(
+        "--hook",
+        metavar="LINE",
+        help="the line to open with, by its number in the transcript or by its words",
+    )
     rd.add_argument(
         "--drop",
         action="append",
         metavar="LINE",
-        help="a line from the transcript to cut (repeatable)",
+        help="a line to cut, by number (4 or 4-6) or by its words (repeatable)",
     )
     rd.add_argument(
         "--style", choices=sorted(draw.STYLES), help="caption and title look (default: clean)"
     )
     rd.add_argument("--highlight", action="store_true", help="colour each word as it is spoken")
-    rd.add_argument("--no-highlight", action="store_true")
-    rd.add_argument("--no-captions", action="store_true")
+    rd.add_argument("--no-highlight", action="store_true", help="do not colour the spoken word")
+    rd.add_argument("--no-captions", action="store_true", help="leave captions out")
     rd.add_argument(
         "--overlay",
         action="append",
@@ -604,7 +684,11 @@ def _parser() -> argparse.ArgumentParser:
         metavar='"HOOK :: TITLE"',
         help="render an extra version with this hook and title (repeatable)",
     )
-    rd.add_argument("--framing", choices=["auto", "crop", "fit"])
+    rd.add_argument(
+        "--framing",
+        choices=["auto", "crop", "fit"],
+        help="crop around the speaker, or fit the whole picture over a blurred copy of itself",
+    )
     rd.add_argument(
         "--max-pause",
         type=float,
@@ -620,7 +704,7 @@ def _parser() -> argparse.ArgumentParser:
     rd.add_argument(
         "--listen",
         action="store_true",
-        help="also listen to the finished video and confirm captions match the speech",
+        help="also listen to the finished video and measure caption timing against the speech",
     )
 
     sh = sub.add_parser("sheet", help="save one picture of frames from across a finished video")
@@ -636,7 +720,7 @@ def _parser() -> argparse.ArgumentParser:
     ck.add_argument(
         "--listen",
         action="store_true",
-        help="also listen to the video and confirm captions match the speech",
+        help="also listen to the video and measure caption timing against the speech",
     )
     ck.add_argument("--json", action="store_true", help="print the report as JSON")
     return parser
@@ -649,11 +733,25 @@ def _resolve_target(args: argparse.Namespace) -> Path:
     if not target.is_file():
         raise UserError(f"{target} does not exist. {VIDEO_HINT}")
     work = _work_dir(target, args.work)
-    if (work / "analysis.json").is_file():
+    if (work / "analysis.json").is_file() and (work / "transcript.json").is_file():
         saved = media.read_json(work / "analysis.json")
-        if saved.get("stamp") == _stamp(target) and saved.get("version") == ANALYSIS_VERSION:
+        heard = media.read_json(work / "transcript.json")
+        asked = heard.get("asked", {})
+        same_clip = saved.get("stamp") == _stamp(target)
+        same_tool = saved.get("version") == ANALYSIS_VERSION
+        same_speech = (
+            (args.model is None or args.model == heard.get("model"))
+            and (args.language is None or args.language == asked.get("language"))
+            and (args.vocab is None or args.vocab == asked.get("vocab"))
+        )
+        if same_clip and same_tool and same_speech:
             return work
-        print(f"{target.name} is being prepared again (the clip or this tool has changed).")
+        why = (
+            "the clip has changed" if not same_clip
+            else "this tool has changed" if not same_tool
+            else "the speech options are different"
+        )  # fmt: skip
+        print(f"{target.name} is being prepared again ({why}).")
     prepare(target, work, model=args.model, language=args.language, vocab=args.vocab)
     return work
 
@@ -739,7 +837,7 @@ def main(argv: list[str] | None = None) -> int:
             work = Path(args.work).expanduser().resolve() if args.work else None
             manifest_path = _find_manifest(video, work)
             manifest = media.read_json(manifest_path)
-            report = check.run(video, manifest)
+            report = check.run(video, manifest, manifest_path.parent / "layers")
             if args.listen:
                 _analysis, transcript = _load_work(manifest_path.parent.parent.parent)
                 report = _listen(report, video, manifest["plan"], transcript)
@@ -747,6 +845,22 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report["verdict"] != "fail" else 2
     except (UserError, media.MediaError, speech.SpeechError, ValueError) as exc:
         print(f"reel.py: {exc}", file=sys.stderr)
+        return 1
+    except ModuleNotFoundError as exc:
+        print(
+            f"reel.py: the Python package '{exc.name}' is missing. Run `reel.py doctor` for the "
+            "install command.",
+            file=sys.stderr,
+        )
+        return 1
+    except Exception as exc:  # never show a traceback to someone editing a video
+        if os.environ.get("REEL_DEBUG"):
+            raise
+        print(
+            f"reel.py: something went wrong that this tool did not expect ({type(exc).__name__}: "
+            f"{exc}). Run it again with REEL_DEBUG=1 set to see the details, and please report it.",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ WHITE = (255, 255, 255, 255)
 
 STYLES: dict[str, dict[str, Any]] = {
     "clean": {
-        "about": "Bold white sentence-case text with a dark outline. Works on any footage.",
+        "about": "White captions with a dark outline under a white title box. Works anywhere.",
         "caption": {
             "font": ("Montserrat.ttf", 800),
             "size": 90,
@@ -37,14 +38,14 @@ STYLES: dict[str, dict[str, Any]] = {
             "highlight": (255, 214, 10, 255),
         },
         "title": {
-            "font": ("Montserrat.ttf", 900),
-            "size": 92,
+            "font": ("Montserrat.ttf", 800),
+            "size": 74,
             "upper": False,
-            "fill": WHITE,
-            "stroke": 10,
+            "fill": INK,
+            "stroke": 0,
             "stroke_fill": INK,
-            "shadow": True,
-            "box": None,
+            "shadow": False,
+            "box": {"fill": (255, 255, 255, 250), "radius": 30, "pad_x": 40, "pad_y": 26},
         },
     },
     "punch": {
@@ -62,6 +63,7 @@ STYLES: dict[str, dict[str, Any]] = {
             "max_chars": 16,
             "highlight": (255, 230, 0, 255),
             "highlight_default": True,
+            "leading": 1.32,
         },
         "title": {
             "font": ("Anton-Regular.ttf", None),
@@ -129,12 +131,39 @@ def _load(path: str, size: int, weight: int | None):
     return font
 
 
-@functools.lru_cache(maxsize=64)
-def _system_font_for(sample: str) -> str | None:
-    """A font on this machine that can draw the character `sample`, or None."""
+_GLYPHS: dict[tuple[str, int | None, str], bool] = {}
+
+
+def _has_glyphs(path: str, weight: int | None, chars: Any) -> bool:
+    """True when the font file has a real glyph for every character given."""
+    font = None
+    for ch in chars:
+        key = (path, weight, ch)
+        if key not in _GLYPHS:
+            font = font or _load(path, 40, weight)
+            empty = font.getmask("\U0010ffff")
+            mask = font.getmask(ch)
+            _GLYPHS[key] = not (mask.getbbox() == empty.getbbox() and bytes(mask) == bytes(empty))
+        if not _GLYPHS[key]:
+            return False
+    return True
+
+
+def _letters(text: str) -> set[str]:
+    return {ch for ch in text if not ch.isspace()}
+
+
+def _droppable(ch: str) -> bool:
+    """Symbols, emoji, marks and control characters: text still reads without them."""
+    return unicodedata.category(ch)[0] in "SCM"
+
+
+@functools.lru_cache(maxsize=256)
+def _system_font_for(needed: str) -> str | None:
+    """A font on this machine that has every character in `needed`, or None."""
     candidates: list[str] = []
     fc_match = shutil.which("fc-match")
-    if fc_match:
+    for sample in needed[:4] if fc_match else "":
         proc = subprocess.run(
             [fc_match, "-f", "%{file}", f"sans-serif:bold:charset={ord(sample):x}"],
             capture_output=True,
@@ -146,90 +175,133 @@ def _system_font_for(sample: str) -> str | None:
     candidates += [p for p in _SYSTEM_FONTS if Path(p).is_file()]
     for path in candidates:
         try:
-            if _covers(_load(path, 40, None), sample):
+            if _has_glyphs(path, None, needed):
                 return path
         except OSError:
             continue
     return None
 
 
-def _exotic(text: str) -> list[str]:
-    """Characters outside the Latin range that the bundled fonts may not have."""
-    return sorted(
-        {
-            ch
-            for ch in text
-            if ord(ch) > 0x024F and not ch.isspace() and ord(ch) not in (0x2019, 0x2026)
-        }
-    )
+@functools.lru_cache(maxsize=512)
+def _font_choice(font_name: str, weight: int | None, text: str, custom: str | None):
+    """Which font file draws `text`, and which characters have to be left out.
 
-
-def _covers(font: Any, text: str) -> bool:
-    """True when the font has a glyph for every non-Latin character in `text`."""
-    exotic = _exotic(text)
-    if not exotic:
-        return True
-    missing = font.getmask("\U0010ffff").getbbox()
-    blank = bytes(font.getmask("\U0010ffff"))
-    return all(
-        not (font.getmask(ch).getbbox() == missing and bytes(font.getmask(ch)) == blank)
-        for ch in exotic
-    )
+    Returns (path, weight, label, dropped, complete). The style's own font is kept
+    whenever it has the letters. A character it lacks that is a symbol or an emoji is
+    left out rather than swapping the whole line into another font. Only when letters
+    themselves are missing (another script) is a system font used, and only one that has
+    every letter of the text. `complete` is False when no font could be found for some
+    letters, which will then show as empty boxes.
+    """
+    if custom:
+        path, weight, label = str(Path(custom).expanduser()), None, str(custom)
+    else:
+        path, label = str(FONT_DIR / font_name), font_name
+    missing = sorted(ch for ch in _letters(text) if not _has_glyphs(path, weight, ch))
+    if not missing:
+        return path, weight, label, (), True
+    hard = [ch for ch in missing if not _droppable(ch)]
+    if hard and not custom:
+        needed = "".join(sorted(ch for ch in _letters(text) if not _droppable(ch)))
+        system = _system_font_for(needed)
+        if system:
+            dropped = tuple(
+                ch for ch in missing if _droppable(ch) and not _has_glyphs(system, None, ch)
+            )
+            return system, None, f"system font ({Path(system).name})", dropped, True
+    return path, weight, label, tuple(ch for ch in missing if _droppable(ch)), not hard
 
 
 def pick_font(spec: dict[str, Any], size: int, text: str, custom: str | None = None):
-    """Return (font, label). Falls back to a system font for scripts the bundle lacks."""
-    if custom:
-        return _load(str(Path(custom).expanduser()), size, None), str(custom)
+    """Return (font, label) for drawing `text` in a style."""
     name, weight = spec["font"]
-    font = _load(str(FONT_DIR / name), size, weight)
-    if _covers(font, text):
-        return font, name
-    for ch in _exotic(text):
-        if not _covers(font, ch):
-            system = _system_font_for(ch)
-            if system:
-                return _load(system, size, None), f"system font ({Path(system).name})"
-            break
-    return font, name
+    path, weight, label, _dropped, _complete = _font_choice(name, weight, text, custom)
+    return _load(path, size, weight), label
+
+
+def clean_text(text: str, spec: dict[str, Any], custom: str | None = None) -> str:
+    """`text` without the characters no font to hand can draw (emoji, mostly)."""
+    name, weight = spec["font"]
+    dropped = _font_choice(name, weight, text, custom)[3]
+    if not dropped:
+        return text
+    return " ".join("".join(ch for ch in text if ch not in dropped).split())
+
+
+def left_out(text: str, spec: dict[str, Any], custom: str | None = None) -> list[str]:
+    """Characters that `clean_text` removes from `text`."""
+    name, weight = spec["font"]
+    return list(_font_choice(name, weight, text, custom)[3])
 
 
 def can_draw(text: str, spec: dict[str, Any], custom: str | None = None) -> bool:
-    """False when no font to hand has every character of `text` (it would show as boxes)."""
-    return _covers(pick_font(spec, 40, text, custom)[0], text)
+    """False when some letters of `text` have no font and would show as empty boxes."""
+    name, weight = spec["font"]
+    return bool(_font_choice(name, weight, text, custom)[4])
+
+
+def uses_own_font(text: str, spec: dict[str, Any], custom: str | None = None) -> bool:
+    """True when `text` is drawn in the style's own font (or the one given with --font)."""
+    name, weight = spec["font"]
+    return not _font_choice(name, weight, text, custom)[2].startswith("system font")
 
 
 def _balanced_lines(font: Any, words: list[str], max_w: int, max_lines: int) -> list[str] | None:
-    """Fewest lines that fit `max_w`, broken so the lines are as even as possible."""
+    """Fewest lines that fit `max_w`, broken so the lines are as even as possible.
 
-    def width(items: list[str]) -> float:
-        return font.getlength(" ".join(items))
-
-    if width(words) <= max_w:
-        return [" ".join(words)]
+    Returns None when the words cannot fit in `max_lines` lines.
+    """
     count = len(words)
-    for lines in range(2, max_lines + 1):
-        if count < lines:
-            break
-        best: tuple[float, list[str]] | None = None
+    if count == 0:
+        return [""]
+    widths = [font.getlength(w) for w in words]
+    space = font.getlength(" ")
+    if max(widths) > max_w:
+        return None
+    before = [0.0]
+    for w in widths:
+        before.append(before[-1] + w)
 
-        def walk(start: int, left: int, acc: list[list[str]]) -> None:
-            nonlocal best
-            if left == 1:
-                rows = acc + [words[start:]]
-                widths = [width(r) for r in rows]
-                if max(widths) <= max_w:
-                    score = max(widths) - min(widths)
-                    if best is None or score < best[0]:
-                        best = (score, [" ".join(r) for r in rows])
-                return
-            for cut in range(start + 1, count - left + 2):
-                walk(cut, left - 1, acc + [words[start:cut]])
+    def span(i: int, j: int) -> float:  # width of words[i:j] on one line
+        return before[j] - before[i] + space * (j - i - 1)
 
-        walk(0, lines, [])
-        if best is not None:
-            return best[1]
+    for lines in range(1, min(max_lines, count) + 1):
+        # best[k][j]: the most even way to set the first j words on k lines
+        best: list[dict[int, tuple[float, float, int]]] = [{0: (0.0, 0.0, 0)}]
+        for k in range(1, lines + 1):
+            row: dict[int, tuple[float, float, int]] = {}
+            for j in range(k, count - (lines - k) + 1):
+                for i, (widest, spread, _) in best[k - 1].items():
+                    if i >= j:
+                        continue
+                    width = span(i, j)
+                    if width > max_w:
+                        continue
+                    cand = (max(widest, width), spread + width * width, i)
+                    if j not in row or cand[:2] < row[j][:2]:
+                        row[j] = cand
+            best.append(row)
+        if count in best[lines]:
+            cuts, j = [], count
+            for k in range(lines, 0, -1):
+                i = best[k][j][2]
+                cuts.append((i, j))
+                j = i
+            rows = [" ".join(words[i:j]) for i, j in reversed(cuts)]
+            if all(font.getlength(row) <= max_w + 1 for row in rows):
+                return rows
     return None
+
+
+def _greedy_lines(font: Any, words: list[str], max_w: int) -> list[str]:
+    """Plain word wrap, as many lines as it takes."""
+    rows: list[str] = []
+    for word in words:
+        if rows and font.getlength(f"{rows[-1]} {word}") <= max_w:
+            rows[-1] = f"{rows[-1]} {word}"
+        else:
+            rows.append(word)
+    return rows
 
 
 def _line_metrics(font: Any, spec: dict[str, Any]) -> tuple[int, int, int]:
@@ -262,8 +334,9 @@ def fit_text(
     """Choose a size and line breaks so the text fits.
 
     Returns (font, label, lines, size, fits). Tries the style's own size first and steps
-    down. If nothing fits by `floor` of that size, the smallest attempt comes back with
-    fits=False so the caller can try somewhere else or report it.
+    down, never up. If nothing fits by `floor` of that size the smallest attempt comes
+    back with fits=False: a single word wider than the frame is shrunk until it is
+    inside, and text that needs more than `max_lines` lines is wrapped and cut off there.
     """
     words = text.split()
     base = int(spec["size"])
@@ -271,20 +344,24 @@ def fit_text(
     size = base
     while True:
         font, label = pick_font(spec, size, text, custom)
-        lines = _balanced_lines(font, words, max_w, max_lines) if words else [""]
-        fits_h = lines is not None and (
-            max_h is None or block_height(font, spec, len(lines)) <= max_h
-        )
-        if lines is not None and fits_h:
+        lines = _balanced_lines(font, words, max_w, max_lines)
+        if lines is not None and (max_h is None or block_height(font, spec, len(lines)) <= max_h):
             return font, label, lines, size, True
         if size <= smallest:
-            if lines is None and words:  # a word wider than the frame: shrink until it is inside
-                widest = max(font.getlength(w) for w in words)
-                size = max(18, int(size * max_w / widest) - 1)
-                font, label = pick_font(spec, size, text, custom)
-                lines = _balanced_lines(font, words, max_w, max(max_lines, len(words)))
-            return font, label, lines or [" ".join(words)], size, False
+            break
         size = max(smallest, size - max(2, base // 18))
+
+    widest = max((font.getlength(w) for w in words), default=0.0)
+    if widest > max_w:
+        size = max(18, min(size, int(size * max_w / widest) - 1))
+        font, label = pick_font(spec, size, text, custom)
+        lines = _balanced_lines(font, words, max_w, max_lines)
+    if lines is None:
+        lines = _greedy_lines(font, words, max_w)
+        if len(lines) > max_lines:
+            lines = lines[:max_lines]
+            lines[-1] = lines[-1].rstrip(".,;: ") + "..."
+    return font, label, lines, size, False
 
 
 def render_block(
@@ -360,29 +437,38 @@ def render_block(
     return Image.alpha_composite(image, text_layer), bbox
 
 
-def display_text(text: str, spec: dict[str, Any]) -> str:
+def display_text(text: str, spec: dict[str, Any], custom: str | None = None) -> str:
     """Caption text as shown: trailing commas and full stops dropped, case applied."""
-    cleaned = text.strip().rstrip(",;:").rstrip()
+    cleaned = clean_text(text, spec, custom).strip().rstrip(",;:").rstrip()
     if cleaned.endswith(".") and not cleaned.endswith(".."):
         cleaned = cleaned[:-1]
     return cleaned.upper() if spec.get("upper") else cleaned
 
 
+class TitleTooLong(ValueError):
+    """The title cannot be drawn inside the frame at a readable size."""
+
+
 def title_layout(text: str, style: str, framing: dict[str, Any], custom_font: str | None = None):
     """Decide where the title goes and how big it is.
 
-    First choice is above the speaker's head, under the app header. When the head sits too
-    high for that, the title goes under the chin and the captions move down to make room.
+    It goes above the speaker's head when it fits there at close to full size, otherwise
+    under the chin with the captions moved down to make room. A smaller size is tried in
+    both places before giving up on keeping clear of the face. Returns a dict with the
+    lines, the size, `place` ("top" or "under") and `clear`: False means it was drawn at
+    the top over whatever is there. Raises TitleTooLong when it cannot fit the frame.
     """
     spec = STYLES[style]["title"]
-    shown = text.strip().upper() if spec.get("upper") else text.strip()
+    shown = " ".join(clean_text(text, spec, custom_font).split())
+    shown = shown.upper() if spec.get("upper") else shown
     box = spec.get("box")
     max_w = MAX_TEXT_W - (2 * int(box["pad_x"]) if box else 0)
-    pad_y = int(box["pad_y"]) if box else int(spec.get("stroke", 0)) + 6
+    pad_y = _title_pad(spec)
 
-    def attempt(top: int, lowest: int, floor: float):
+    def attempt(top: int, lowest: int, floor: float, start: float = 1.0):
+        sized = {**spec, "size": int(spec["size"] * start)}
         _font, label, lines, size, fits = fit_text(
-            spec, shown, max_w, 3, custom_font, max_h=lowest - top - 2 * pad_y, floor=floor
+            sized, shown, max_w, 3, custom_font, max_h=lowest - top - 2 * pad_y, floor=floor
         )
         font = pick_font(spec, size, shown, custom_font)[0]
         height = block_height(font, spec, len(lines)) + 2 * pad_y
@@ -396,29 +482,41 @@ def title_layout(text: str, style: str, framing: dict[str, Any], custom_font: st
             "fits": fits,
         }
 
-    top, lowest = layout.title_room(framing)
-    result = None
-    if lowest - top >= 96:
-        result = attempt(top, lowest, 0.62)
-        result["place"] = "top"
+    rooms: dict[str, tuple[int, int]] = {"top": layout.title_room(framing)}
     face = framing.get("face", {})
-    if (result is None or not result["fits"]) and face.get("found") and framing["mode"] != "fit":
-        under_top = int(face["bottom"] * TARGET_H) + 44
-        under = attempt(under_top, min(under_top + 340, layout.SAFE_BOTTOM - 230), 0.62)
-        if under["fits"]:
-            under["place"] = "under"
-            result = under
-    if result is None:  # nowhere clear of the face: keep it at the top and say so
-        result = attempt(top, top + 340, 0.62)
-        result.update({"place": "top", "fits": False})
-    return result
+    if face.get("found") and framing["mode"] != "fit":
+        under_top = int(face["bottom"] * TARGET_H) + 64
+        rooms["under"] = (under_top, min(under_top + 340, layout.SAFE_BOTTOM - 230))
+    for floor in (0.86, 0.62):
+        for place in ("top", "under"):
+            top, lowest = rooms.get(place, (0, 0))
+            if lowest - top < 96:
+                continue
+            placed = attempt(top, lowest, floor)
+            if placed["fits"]:
+                placed.update({"place": place, "clear": True})
+                return placed
+    # Nowhere is clear of the face. Draw it at the top at its smallest size, so it covers as
+    # little as it can, and let the check say so.
+    placed = attempt(layout.TITLE_TOP, layout.TITLE_TOP + 430, 0.8, start=0.62)
+    if not placed["fits"]:
+        raise TitleTooLong(
+            f"The title is too long to fit on screen ({len(shown.split())} words). "
+            "Use seven words or fewer."
+        )
+    placed.update({"place": "top", "clear": False})
+    return placed
+
+
+def _title_pad(spec: dict[str, Any]) -> int:
+    box = spec.get("box")
+    return int(box["pad_y"]) if box else int(spec.get("stroke", 0)) + 6
 
 
 def title_image(placed: dict[str, Any], style: str, custom_font: str | None = None):
     """Full-frame title layer for a layout made by `title_layout`. Returns (image, bbox)."""
     spec = STYLES[style]["title"]
-    box = spec.get("box")
-    pad_y = int(box["pad_y"]) if box else int(spec.get("stroke", 0)) + 6
+    pad_y = _title_pad(spec)
     font = pick_font(spec, int(placed["size"]), placed["text"], custom_font)[0]
     return render_block(
         (TARGET_W, TARGET_H),
@@ -439,11 +537,19 @@ def caption_frames(
     With highlighting there is one frame per spoken word; otherwise one for the cue.
     """
     spec = STYLES[style]["caption"]
-    words = [shown for shown in (display_text(w["text"], spec) for w in cue["words"]) if shown]
+    words = [
+        shown
+        for shown in (display_text(w["text"], spec, custom_font) for w in cue["words"])
+        if shown
+    ]
     text = " ".join(words)
     box = spec.get("box")
-    max_w = MAX_TEXT_W - (2 * int(box["pad_x"]) if box else 0)
-    font, label, lines, size, _fits = fit_text(spec, text, max_w, 2, custom_font)
+    max_w = MAX_TEXT_W - (2 * int(box["pad_x"]) if box else 2 * int(spec.get("stroke", 0)) + 20)
+    # One line, slightly smaller if need be, before two lines: captions that jump between
+    # one line and two are harder to read than captions that change size a little.
+    font, label, lines, size, fits = fit_text(spec, text, max_w, 1, custom_font, floor=0.84)
+    if not fits:
+        font, label, lines, size, _fits = fit_text(spec, text, max_w, 2, custom_font)
 
     positions: list[tuple[int, int]] = []
     for line_no, line in enumerate(lines):
@@ -496,6 +602,26 @@ def cover_image(path: str | Path, size: tuple[int, int]):
 
     with Image.open(path) as img:
         return ImageOps.fit(ImageOps.exif_transpose(img).convert("RGB"), size, Image.LANCZOS)
+
+
+def backdrop_image(path: str | Path, size: tuple[int, int]):
+    """A picture shown whole: fitted to the frame's width over a blurred copy of itself."""
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+    with Image.open(path) as img:
+        picture = ImageOps.exif_transpose(img).convert("RGB")
+    back = ImageOps.fit(picture, (size[0] // 4, size[1] // 4), Image.BILINEAR)
+    back = back.filter(ImageFilter.GaussianBlur(14)).resize(size, Image.BILINEAR)
+    back = ImageEnhance.Brightness(back).enhance(0.55)
+    height = max(2, round(size[0] * picture.height / picture.width))
+    front = picture.resize((size[0], height), Image.LANCZOS)
+    back.paste(front, (0, backdrop_top(height, size[1])))
+    return back
+
+
+def backdrop_top(height: int, frame_h: int = TARGET_H) -> int:
+    """Where a fitted picture sits: a little above centre, clear of the captions."""
+    return max(0, round((frame_h - height) * 0.42))
 
 
 def card_geometry(

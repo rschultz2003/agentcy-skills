@@ -2,6 +2,10 @@
 
 Log of architectural and operational decisions made during execution, with one line of reasoning each.
 
+## Version 1 (Dec 2026)
+
+Kept as a record. Where a version 2 note below covers the same ground, the version 2 note is the one in force.
+
 - **Local CI (`scripts/verify.sh` + `workflow_dispatch`-only workflow, required status `verify`)**: Owner's standing CI policy (13 Nov 2026) prohibits automatic GitHub Actions triggers across all repos; `scripts/verify.sh` runs the exact `Check` steps locally and posts the `verify` commit status, while `.github/workflows/check.yml` stays `workflow_dispatch`-only (easily reversed after publishing since Actions is free on public repos).
 - **Drop `why_it_worked` column from `research/viral_videos.csv`**: The brief permits removing or renaming it; removing it avoids publishing causal commentary that contradicts the hit-vs-ordinary finding and removes vendor names and banned words inside commentary text.
 - **Anonymize `research/hit_vs_ordinary.md` per-creator table without exact hit run times**: 19 of the 25 small-account hits have unique durations in the public `viral_videos.csv`, which would re-identify Creator A to Q; publish anonymized Creator A to Q ordered independently of CSV or follower order, showing control counts and directional position (longer than all, shorter than all, within range) rather than exact hit seconds.
@@ -32,4 +36,14 @@ Log of architectural and operational decisions made during execution, with one l
 - **End-to-end tests are a hard step in `verify` when ffmpeg is present**: They were a soft step that never blocked. The faults that mattered in version 1 were all end-to-end faults.
 - **Recount blocks moved from the root README to `research/README.md`**: The root page is for someone deciding whether to install. The research keeps its own page, still verified byte for byte by the recount test.
 - **Roadmap removed from the root README**: It listed skills that do not exist yet. They can return when there is something to install.
-
+- **A moved opening line is always a whole sentence, and is tightened like the rest**: Moving half a sentence left the other half stranded next to a different line, and the moved line kept its own ums and pauses. Part of a sentence is widened to the sentence, with a note.
+- **Lines can be named by their number in the printed transcript**: Matching a short phrase by its words picked the wrong "and". A number is exact.
+- **Fillers are removed from English only**: "um" and "er" are real words in Portuguese, German and Dutch.
+- **A character the fonts lack is left off rather than swapping the font**: One emoji moved a whole title into a fallback font with no Latin letters. Another script is drawn in a system font only when that font has every letter of the text.
+- **A title that cannot fit the frame is refused**: The alternative was a wall of text over the speaker and a check that said look.
+- **The title is drawn differently from the captions in every look**: In the first draft of the default look they were the same white outlined type, and under the chin they read as one block.
+- **A wide picture takes the whole frame over a blurred copy of itself**: A card over the speaker covered the face and left the hair and neck showing around it. The card remains, on request.
+- **ffmpeg runs inside the folder that holds its layer files**: A `#` or `?` in a user's folder name was read as part of a URL and broke every render with captions.
+- **The check says when it could not check**: A missing working file was counted as a pass.
+- **Caption timing reports the typical offset, the nine in ten figure and the largest, by name**: The first version called its 90th percentile the worst.
+- **Output frame rate is the standard rate nearest the source**: A phone clip reported as 29.994 was written at 29.994, and 29.97 as 2997/100.

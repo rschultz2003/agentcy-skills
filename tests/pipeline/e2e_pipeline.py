@@ -32,7 +32,7 @@ WHY_NOT = "needs ffmpeg and ffprobe on PATH" if not HAVE_FFMPEG else fx.INSTALL_
 
 if READY:
     import reel  # noqa: E402
-    from reel_lib import check, media, speech  # noqa: E402
+    from reel_lib import check, faces, media, speech  # noqa: E402
 
 PARTS = [
     ("quiet", 0.9), ("talk", 2.2), ("quiet", 1.6), ("talk", 1.8), ("quiet", 0.3),
@@ -60,6 +60,8 @@ def _make_clip(
     size: tuple[int, int] = (1280, 720),
     speaker_at: float | None = 0.72,
     scale: float = 0.7,
+    rate: str = "30",
+    whole_audio: bool = False,
 ) -> Path:
     """A still of the drawn speaker (or a plain card) held for `seconds`, with the audio."""
     from PIL import Image
@@ -79,14 +81,15 @@ def _make_clip(
         "-loop",
         "1",
         "-framerate",
-        "30",
+        rate,
         "-t",
         f"{seconds:.3f}",
         "-i",
         str(still),
     ]
     if audio_wav is not None:
-        cmd += ["-i", str(audio_wav), "-c:a", "aac", "-b:a", "128k", "-shortest"]
+        cmd += ["-i", str(audio_wav), "-c:a", "aac", "-b:a", "128k"]
+        cmd += [] if whole_audio else ["-shortest"]
     cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(clip)]
     subprocess.run(cmd, check=True)
     return clip
@@ -178,25 +181,146 @@ class TestSyntheticPipeline(unittest.TestCase):
         self.assertGreater(during[1], during[0] + 100, during)
         self.assertLess(abs(after[1] - after[0]), 80, after)
 
-    def test_a_title_on_a_tight_close_up_never_covers_the_face_silently(self) -> None:
-        wav = self.root / "quiet.wav"
-        clip = _make_clip(self.root, "close", audio_wav=wav, seconds=5.0, scale=1.25)
-        work = self.root / "work" / "close"
+    def _prepared(self, name: str, **clip) -> Path:
+        clip.setdefault("audio_wav", self.root / "quiet.wav")
+        clip.setdefault("seconds", 5.0)
+        source = _make_clip(self.root, name, **clip)
+        work = self.root / "work" / name
         reel.prepare(
-            clip, work, model="small", language=None, vocab=None, transcript=False, quiet=True
+            source, work, model="small", language=None, vocab=None, transcript=False, quiet=True
         )
-        report = reel.render_one(
-            work,
-            {"title": "The pricing mistake most freelancers make", "style": "punch"},
-            self.root / "close-out.mp4",
-            pop=True,
+        return work
+
+    def test_a_title_reported_as_clear_really_is_clear_of_the_face(self) -> None:
+        # Measured on the finished frame, not read back from the plan: find the face in
+        # the output and the title's own pixels, and see whether they overlap.
+        for name, scale in (("normal", 0.7), ("close", 1.25)):
+            for style in ("clean", "punch"):
+                work = self._prepared(name, scale=scale)
+                out = self.root / f"{name}-{style}.mp4"
+                report = reel.render_one(
+                    work, {"title": "The pricing mistake freelancers make", "style": style}, out,
+                    pop=True,
+                )  # fmt: skip
+                manifest = media.read_json(work / "renders" / out.stem / "manifest.json")
+                level = _line(report, "Title")["level"]
+                if level != check.PASS:
+                    self.assertEqual(level, check.LOOK)
+                    self.assertFalse(manifest["plan"]["title"]["clear"], f"{name} {style}")
+                    continue
+                found = faces.detect(media.grab_frame(out, 0.5).resize((540, 960)))
+                self.assertTrue(found, f"{name} {style}: no face in the finished frame")
+                face_top, face_bottom = found[0]["y1"] * 2, found[0]["y2"] * 2
+                _left, top, _right, bottom = manifest["title"]["bbox"]
+                self.assertFalse(
+                    top < face_bottom and bottom > face_top,
+                    f"{name} {style}: title at {top}-{bottom} is on the face",
+                )
+        normal = media.read_json(
+            self.root / "work" / "normal" / "renders" / "normal-clean" / "check.json"
         )
-        plan = media.read_json(work / "renders" / "close-out" / "manifest.json")["plan"]
-        title = _line(report, "Title")
-        clear = plan["title"]["place"] == "under" or not plan["title"]["hits_face"]
         self.assertEqual(
-            title["level"], check.PASS if clear and plan["title"]["fits"] else check.LOOK
+            _line(normal, "Title")["level"], check.PASS, "an ordinary framing has room"
         )
+
+    def test_a_folder_name_with_a_hash_or_question_mark_still_renders(self) -> None:
+        wav = self.root / "quiet.wav"
+        home = self.root / "take #2 what? 100%"
+        home.mkdir()
+        made = _make_clip(self.root, "plainname", audio_wav=wav, seconds=4.0)
+        clip = home / "clip [final] #3.mp4"
+        shutil.move(made, clip)
+        out = home / "out #1.mp4"
+        code = reel.main(
+            [
+                "render",
+                str(clip),
+                "--work",
+                str(home / "work"),
+                "--out",
+                str(out),
+                "--title",
+                "A title",
+            ]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(media.probe(out)["width"], 1080)
+
+    def test_other_frame_rates_keep_their_rate_and_their_length(self) -> None:
+        for rate, expected in (("25", 25.0), ("30000/1001", 29.97), ("60", 60.0)):
+            name = "fps" + rate.replace("/", "-")
+            work = self._prepared(name, rate=rate, seconds=6.0)
+            out = self.root / f"{name}-out.mp4"
+            report = reel.render_one(work, {"title": "Frame rates"}, out, pop=True)
+            info = media.probe(out)
+            plan = media.read_json(work / "renders" / out.stem / "manifest.json")["plan"]
+            self.assertAlmostEqual(info["fps"], expected, delta=0.01)
+            self.assertAlmostEqual(info["duration"], plan["duration"], delta=0.1)
+            self.assertEqual(_line(report, "Format")["level"], check.PASS, _line(report, "Format"))
+
+    def test_sound_longer_or_shorter_than_the_picture_ends_with_the_picture(self) -> None:
+        wav = self.root / "quiet.wav"  # 13.4 seconds
+        longer = self._prepared("longsound", audio_wav=wav, seconds=8.0, whole_audio=True)
+        notes = media.read_json(longer / "analysis.json")["warnings"]
+        self.assertTrue(any("longer than the picture" in n for n in notes), notes)
+        short_wav = self.root / "short.wav"
+        _write_wav(short_wav, fx.speech_like(PARTS[:4]))  # 6.5 seconds of sound
+        shorter = self._prepared("shortsound", audio_wav=short_wav, seconds=10.0, whole_audio=True)
+        for work in (longer, shorter):
+            out = self.root / f"{work.name}-out.mp4"
+            report = reel.render_one(work, {}, out, pop=True)
+            info = media.probe(out)
+            self.assertEqual(_line(report, "Format")["level"], check.PASS, _line(report, "Format"))
+            self.assertAlmostEqual(info["audio_duration"], info["duration"], delta=0.25)
+        self.assertLess(media.probe(self.root / "shortsound-out.mp4")["duration"], 7.5)
+
+    def test_volume_is_left_alone_when_asked(self) -> None:
+        soft = self.root / "soft.wav"
+        _write_wav(soft, fx.speech_like(PARTS[:4]) * 0.3)  # about ten decibels under the target
+        work = self._prepared("soft", audio_wav=soft, seconds=6.5)
+        source = media.read_json(work / "analysis.json")["loudness"]["lufs"]
+        self.assertLess(source, -20.0)
+        levelled, untouched = self.root / "soft-levelled.mp4", self.root / "soft-asis.mp4"
+        reel.render_one(work, {}, levelled, pop=True)
+        report = reel.render_one(work, {"loudness": False}, untouched, pop=True)
+        self.assertAlmostEqual(media.measure_loudness(levelled)["lufs"], -14.0, delta=1.6)
+        self.assertAlmostEqual(media.measure_loudness(untouched)["lufs"], source, delta=1.5)
+        self.assertEqual(_line(report, "Loudness")["level"], check.INFO)
+
+    def test_check_does_not_say_ok_for_what_it_could_not_see(self) -> None:
+        work = self._prepared("blind")
+        out = self.root / "blind-out.mp4"
+        report = reel.render_one(work, {"title": "Now you see it"}, out, pop=True)
+        self.assertEqual(_line(report, "Title")["level"], check.PASS)
+        shutil.rmtree(work / "renders" / "blind-out" / "layers")
+        manifest = media.read_json(work / "renders" / "blind-out" / "manifest.json")
+        again = check.run(out, manifest, work / "renders" / "blind-out" / "layers")
+        self.assertEqual(_line(again, "Title")["level"], check.LOOK)
+        self.assertEqual(again["verdict"], "look")
+
+    def test_check_fails_when_the_title_is_not_in_the_video(self) -> None:
+        work = self._prepared("swap")
+        titled, plain = self.root / "swap-titled.mp4", self.root / "swap-plain.mp4"
+        reel.render_one(work, {"title": "Now you see it"}, titled, pop=True)
+        reel.render_one(work, {}, plain, pop=True)
+        folder = work / "renders" / "swap-titled"
+        manifest = media.read_json(folder / "manifest.json")
+        swapped = check.run(plain, manifest, folder / "layers")  # the manifest promises a title
+        self.assertEqual(_line(swapped, "Title")["level"], check.FAIL)
+        self.assertEqual(swapped["verdict"], "fail")
+
+    def test_sheet_saves_a_picture_of_the_edit(self) -> None:
+        from PIL import Image
+
+        _report, _plan, out = self._render("quiet", "tight.mp4", {})
+        sheet = self.root / "sheet.png"
+        code = reel.main(
+            ["sheet", str(out), "--out", str(sheet), "--work", str(self.root / "work" / "quiet")]
+        )
+        self.assertEqual(code, 0)
+        with Image.open(sheet) as picture:
+            self.assertGreater(picture.width, 6 * 300)
+            self.assertGreater(picture.height, 600)
 
     def test_a_clip_without_a_face_keeps_the_whole_picture(self) -> None:
         wav = self.root / "quiet.wav"
@@ -231,6 +355,55 @@ class TestSyntheticPipeline(unittest.TestCase):
         self.assertEqual(code, 0)
         info = media.probe(self.root / "mute-out.mp4")
         self.assertEqual((info["width"], info["height"], info["has_audio"]), (1080, 1920, False))
+
+    def test_a_choices_file_and_variants_render_one_video_each(self) -> None:
+        import contextlib
+        import io
+        import json
+
+        work = self._prepared("choices")
+        choices = self.root / "choices.json"
+        choices.write_text(
+            json.dumps(
+                {
+                    "title": "First title",
+                    "style": "boxed",
+                    "zooms": [],
+                    "loudness": False,
+                    "variants": [{"title": "Second title"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        out = self.root / "choices-out.mp4"
+        code = reel.main(
+            [
+                "render",
+                str(work),
+                "--edit",
+                str(choices),
+                "--out",
+                str(out),
+                "--variant",
+                ":: Third title",
+            ]
+        )
+        self.assertEqual(code, 0)
+        titles = []
+        for name in ("choices-out", "choices-out-v2", "choices-out-v3"):
+            self.assertTrue((self.root / f"{name}.mp4").is_file(), name)
+            plan = media.read_json(work / "renders" / name / "manifest.json")["plan"]
+            titles.append(plan["title"]["text"])
+            self.assertEqual(plan["style"], "boxed")
+        self.assertEqual(titles, ["First title", "Second title", "Third title"])
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = reel.main(["check", str(out), "--work", str(work), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(printed.getvalue())["output"], str(out))
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            self.assertEqual(reel.main(["transcript", str(work)]), 0)
+        self.assertIn("Clip      choices.mp4", text.getvalue())
 
     def test_check_finds_the_render_again_and_refuses_a_stranger(self) -> None:
         _report, _plan, out = self._render("quiet", "tight.mp4", {})
@@ -296,6 +469,22 @@ def _speech_ready() -> str:
     return ""
 
 
+@unittest.skipUnless(READY, WHY_NOT)
+class TestDoctor(unittest.TestCase):
+    def test_doctor_says_ready_on_a_machine_that_is(self) -> None:
+        reason = _speech_ready()
+        if reason:
+            self.skipTest(reason)
+        import contextlib
+        import io
+
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertTrue(reel.doctor(False, None))
+        self.assertIn("Ready.", printed.getvalue())
+        self.assertNotIn("[FAIL]", printed.getvalue())
+
+
 SENTENCES = [
     "Hello everyone and welcome back to the channel.",
     "Most people set their prices by the hour.",
@@ -337,6 +526,8 @@ class TestSpokenPipeline(unittest.TestCase):
                     str(out),
                     "--language",
                     "en",
+                    "--vocab",
+                    "packages, prices",
                     "--title",
                     "Stop billing by the hour",
                     "--hook",
@@ -358,6 +549,17 @@ class TestSpokenPipeline(unittest.TestCase):
             self.assertEqual(_line(report, "Sync")["level"], check.PASS, _line(report, "Sync"))
             self.assertEqual(_line(report, "Captions")["level"], check.PASS)
             self.assertLess(plan["duration"], len(audio) / fx.RATE - 4.0)
+            # A vocabulary hint must not cost the transcript its sentence breaks.
+            transcript = media.read_json(root / "work" / "transcript.json")
+            ends = sum(
+                1 for w in transcript["words"] if w["text"].rstrip().endswith((".", "?", "!"))
+            )
+            self.assertGreaterEqual(ends, 3, [w["text"] for w in transcript["words"]])
+            for cue in plan["cues"]:
+                inner = [w["text"] for w in cue["words"][:-1]]
+                self.assertFalse(
+                    any(t.rstrip().endswith((".", "?", "!")) for t in inner), cue["text"]
+                )
 
 
 if __name__ == "__main__":

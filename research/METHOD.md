@@ -58,7 +58,7 @@ To test whether any editing choice separates a small creator's breakout video fr
 
 ### Optional timing-measurement probe (M5)
 
-An optional follow-up probe attempted free, no-login `yt-dlp` on the 17 paired Instagram hit URLs in an external temporary directory outside this repository to measure frame-accurate timing. Six consecutive attempts failed with Instagram `rate-limit reached or login required` (`0/6` OK, exceeding the `>1/3` stop threshold), and an unauthenticated public embed page check exposed zero direct video URLs. The probe stopped immediately without logins or cookies, leaving timing metrics unmeasured and `reel-editor` timing settings labelled `default, not measured`.
+An optional follow-up probe attempted free, no-login `yt-dlp` on the 17 paired Instagram hit URLs in an external temporary directory outside this repository to measure frame-accurate timing. Six consecutive attempts failed with Instagram `rate-limit reached or login required` (`0/6` OK, exceeding the `>1/3` stop threshold), and an unauthenticated public embed page check exposed zero direct video URLs. The probe stopped immediately without logins or cookies, leaving timing metrics unmeasured. The timing settings in `reel-editor` (pause lengths, caption length, title time) are therefore craft choices, listed as such in `skills/reel-editor/references/evidence.md`.
 
 ## 4. Known weaknesses
 

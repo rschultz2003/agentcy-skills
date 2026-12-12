@@ -29,10 +29,12 @@ def require_tool(name: str) -> str:
     return found
 
 
-def run(cmd: list[str], *, what: str, binary: bool = False) -> subprocess.CompletedProcess:
+def run(
+    cmd: list[str], *, what: str, binary: bool = False, cwd: str | Path | None = None
+) -> subprocess.CompletedProcess:
     """Run a command and raise MediaError with the tail of stderr on failure."""
     require_tool(cmd[0])
-    proc = subprocess.run(cmd, capture_output=True, text=not binary, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=not binary, check=False, cwd=cwd)
     if proc.returncode != 0:
         err = (
             proc.stderr if isinstance(proc.stderr, str) else proc.stderr.decode("utf-8", "replace")
@@ -89,6 +91,9 @@ def probe(video_path: str | Path) -> dict[str, Any]:
         raise MediaError(f"No video stream in {path.name}.")
 
     coded_w, coded_h = int(video.get("width", 0)), int(video.get("height", 0))
+    sar = _parse_ratio(video.get("sample_aspect_ratio"))
+    if abs(sar - 1.0) > 0.01:  # non-square pixels: the picture is shown wider or narrower
+        coded_w = int(round(coded_w * sar / 2.0)) * 2
     rotation = 0
     for side in video.get("side_data_list", []) or []:
         if "rotation" in side:
@@ -101,14 +106,19 @@ def probe(video_path: str | Path) -> dict[str, Any]:
     if width <= 0 or height <= 0:
         raise MediaError(f"Could not read the frame size of {path.name}.")
 
-    duration = float(data.get("format", {}).get("duration") or video.get("duration") or 0.0)
-    if duration <= 0:
+    whole = _seconds(data.get("format", {}).get("duration"))
+    start = _seconds(data.get("format", {}).get("start_time")) or 0.0
+    picture = _stream_end(video, start) or whole
+    sound = (_stream_end(audio, start) or whole) if audio else None
+    if not picture or picture <= 0:
         raise MediaError(f"Could not read the duration of {path.name}.")
-    fps = _parse_rate(video.get("avg_frame_rate")) or _parse_rate(video.get("r_frame_rate"))
+    rate = video.get("avg_frame_rate")
+    fps = _parse_rate(rate if rate not in (None, "0/0", "N/A") else video.get("r_frame_rate"))
     transfer = str(video.get("color_transfer") or "").lower()
     return {
         "path": str(path),
-        "duration": round(duration, 3),
+        "duration": round(picture, 3),  # how long there is a picture to show
+        "audio_duration": round(sound, 3) if sound else None,
         "width": width,
         "height": height,
         "rotation": rotation,
@@ -121,13 +131,60 @@ def probe(video_path: str | Path) -> dict[str, Any]:
     }
 
 
+STANDARD_RATES = (
+    (24000, 1001),
+    (24, 1),
+    (25, 1),
+    (30000, 1001),
+    (30, 1),
+    (50, 1),
+    (60000, 1001),
+    (60, 1),
+)
+
+
+def _standard(fps: float) -> tuple[int, int]:
+    return min(STANDARD_RATES, key=lambda r: abs(r[0] / r[1] - fps))
+
+
 def output_fps(source_fps: float) -> float:
-    """Frame rate for the finished video: keep the source rate inside 24 to 60."""
-    return float(min(60.0, max(24.0, round(source_fps, 3))))
+    """Frame rate for the finished video: the standard rate nearest the source, 24 to 60.
+
+    A phone clip reported as 29.994 comes out at 30, and 29.97 stays exactly 30000/1001.
+    """
+    num, den = _standard(source_fps) if source_fps >= 23.5 else (24, 1)
+    return num / den
 
 
 def fps_arg(fps: float) -> str:
-    return f"{fps:.3f}".rstrip("0").rstrip(".")
+    """The rate as ffmpeg should be told it: an exact fraction for the standard rates."""
+    num, den = _standard(fps)
+    return f"{num}/{den}" if den != 1 else str(num)
+
+
+def _seconds(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stream_end(stream: dict[str, Any] | None, file_start: float) -> float | None:
+    """When a stream stops, in seconds from the start of the file."""
+    if not stream:
+        return None
+    length = _seconds(stream.get("duration"))
+    if length is None:
+        return None
+    return max(0.0, (_seconds(stream.get("start_time")) or file_start) - file_start + length)
+
+
+def _parse_ratio(text: Any) -> float:
+    try:
+        num, den = str(text).split(":", 1)
+        return float(num) / float(den) if float(num) > 0 and float(den) > 0 else 1.0
+    except (ValueError, ZeroDivisionError):
+        return 1.0
 
 
 def snap(t: float, fps: float) -> float:
@@ -200,9 +257,10 @@ def grab_frame(video_path: str | Path, t: float, max_side: int | None = None):
         "-i",
         str(video_path),
     ]
+    chain = "scale=trunc(iw*sar/2)*2:ih,setsar=1"
     if max_side:
-        cmd += ["-vf", f"scale='if(gt(iw,ih),{max_side},-2)':'if(gt(iw,ih),-2,{max_side})'"]
-    cmd += ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]
+        chain += f",scale='if(gt(iw,ih),{max_side},-2)':'if(gt(iw,ih),-2,{max_side})'"
+    cmd += ["-vf", chain, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]
     proc = run(cmd, what="frame grab", binary=True)
     if not proc.stdout:
         raise MediaError(f"No frame could be read at {t:.2f}s.")
