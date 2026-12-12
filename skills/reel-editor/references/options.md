@@ -53,12 +53,12 @@ Pauses and fillers are cut from the moved opening line the same as from everythi
 | `--work FOLDER` | `./reel-work/CLIP` | Where working files go |
 | `--edit FILE.json` | none | Read choices from a file instead of flags. See below |
 | `--listen` | off | After rendering, transcribe the result and measure how far each caption is from the moment its word is heard. It uses the same speech model, so it measures timing, not spelling. The largest gap is taken over words of four letters or more, because short words are timed too loosely to judge by |
-| `--no-loudness` | off | Leave the sound exactly as recorded: no levelling to -14 LUFS, no rumble filter and no limiter. For sound that was already mixed |
+| `--no-loudness` | off | Apply no gain, rumble filter or limiter, for sound that was already mixed. The sound is still cut and encoded again, and a mono recording is written as stereo at the same loudness, so its peak reads 3 dB lower |
 | `--language CODE` | detected | Language of the speech, such as `en` |
 | `--vocab "WORDS"` | none | Names and terms the speaker uses, to help spell them right the first time |
 | `--model NAME` | small | Speech model size. `medium` is slower and more accurate |
 
-**Choices in a file.** `--edit` takes a JSON file with the same names as the flags. Flags given as well are added on top. An overlay's `at` follows the same rule as the flag: words, a line number, or a time such as `"12.5s"`. `loudness` is a target such as `-16`, or `false` to leave the sound as recorded.
+**Choices in a file.** `--edit` takes a JSON file with the same names as the flags. Flags given as well are added on top. An overlay's `at` follows the same rule as the flag: words, a line number, or a time such as `"12.5s"`. `loudness` is a target such as `-16`, or `false` for no levelling.
 
 ```json
 {
