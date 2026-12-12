@@ -1,140 +1,134 @@
 ---
 name: reel-editor
-description: Turn raw talking footage into a finished 9:16 vertical video with the baseline edit and scorecard shared by small-account breakout videos.
+description: Edit a raw talking-to-camera video into a finished vertical short for Reels, TikTok or Shorts by cutting pauses, filler and retakes, framing the speaker, and adding an opening title, captions and b-roll, all on this machine with no upload.
 ---
 
 # Reel Editor
 
-Turn a raw talking clip into a finished 1080x1920 vertical video with a frame-1 title, burned-in captions, optional user overlays, and a baseline edit scorecard. All heavy work runs locally through scripts in `scripts/` so any agent produces the same result with zero network calls at edit time.
+One raw clip in, one finished 1080x1920 video out: pauses and filler cut, the speaker framed, a title on the first frame, captions burned in, sound levelled, and a measured check of the result. Everything runs on this machine through one script. Nothing is uploaded and no API key is needed.
 
-## Rules Before You Start
-
-- Never overwrite the source video. Always write outputs to a new path.
-- Never render video before `edl.json` exists. Let the user inspect or edit `edl.json` by hand whenever they want adjustments.
-- Ask the user for the video format only if it is not obvious from `inspect_clip.py` output (see `references/formats.md`).
-- If the user has not supplied overlays or b-roll, ask once for 2 or 3 images or clips. If they decline, proceed without overlays.
-- Hook move stays off unless the user supplies a spoken `--hook-line` or a `--hook-json` handoff file from `hook-writer`.
-- Load `references/rulebook.md` when explaining defaults or dataset counts, and `references/formats.md` when adapting to a specific format.
-
-## Workspace Setup
-
-Create a working folder outside the source file path (for example `work/<clip_name>/`) to hold intermediate JSON specs and rendered PNG layers. Keep all paths relative to the skill directory (`<SKILL_DIR>`).
-
-## Step-by-Step Pipeline
-
-Run each script in order. Every stage also supports standalone flags so a user can rerun a single step by itself.
-
-### 1. Check dependencies (one-time per machine)
-
-```bash
-python3 <SKILL_DIR>/scripts/setup.py --check
+```
+python3 <SKILL_DIR>/scripts/reel.py <command>
 ```
 
-If anything is missing, print the exact install command reported by `setup.py`. To pre-cache the local Whisper model for offline transcription, run once:
+`<SKILL_DIR>` is the folder this file is in.
 
-```bash
-python3 <SKILL_DIR>/scripts/setup.py --download-model --model small
+## Your job
+
+The script cuts, frames and renders. You are the editor: you read what was said and decide what the video is about, which line opens it, which lines go, and how names are spelled. A tool cannot make those calls, and they are most of what separates a good edit from a tidy one.
+
+## Rules
+
+- Never change or overwrite the source clip.
+- Use only words the speaker said. The opening line must come from the transcript. If nothing in the recording works as an opener, say so and suggest they record one. Do not invent speech.
+- Do not open with a list of questions. Make the editorial calls yourself, render, show the result, then offer changes.
+- Cut for clarity, never for meaning. If a cut would change what the speaker is claiming, keep the line.
+- Never promise views. The check measures the edit. It says nothing about how a video will perform.
+
+## Steps
+
+### 1. First run on a machine
+
+```
+python3 <SKILL_DIR>/scripts/reel.py doctor --fix
 ```
 
-### 2. Inspect the source clip
+This checks ffmpeg and the Python packages, downloads the speech model once (about 460 MB), and runs a short test edit. If a line says FAIL, give the user the install command printed on that line, then run it again. Skip this step once it has printed `Ready.`
 
-```bash
-python3 <SKILL_DIR>/scripts/inspect_clip.py <SOURCE_VIDEO> \
-  --out <WORK_DIR>/inspect.json \
-  --export-frames <WORK_DIR>/frames
+### 2. Read the clip
+
+```
+python3 <SKILL_DIR>/scripts/reel.py prepare CLIP
 ```
 
-Read `inspect.json` for duration, rotation-aware display width/height, orientation, fps, and audio presence. Check the exported frames if the speaker sits off-center so you can pass `--x-offset` (0.0 left to 1.0 right, default 0.5). Ask the user for the video format only if it is not obvious.
+This prints the clip's shape, where the speaker is, and the transcript as numbered sentences with notes: fillers that will be removed and lines that look like an earlier take. On a laptop it takes roughly a quarter of the clip's length.
 
-### 3. Transcribe locally (offline only)
+### 3. Make the editorial calls
 
-```bash
-python3 <SKILL_DIR>/scripts/transcribe.py <SOURCE_VIDEO> \
-  --out <WORK_DIR>/transcript.json \
-  --model small
+Read the whole transcript, then decide:
+
+1. **Spelling.** Captions are burned in, so fix names and terms the speech model got wrong: `reel.py fix WORK --replace "post grass=>Postgres"`. `WORK` is the folder `prepare` printed.
+2. **What to drop.** Earlier takes of a line the speaker says again, false starts, warm-up ("hey everyone, welcome back"), and tangents that do not serve the point. When unsure, keep it.
+3. **The opening line.** Find the one line that would make a stranger stop: a result, a number, a strong claim, a question. If it is not already first, pass it as `--hook` and it moves to the front. Read the new order through once: the second line must still make sense after it.
+4. **The title.** Three to seven words on screen from the first frame that say what the viewer gets. Do not repeat the opening line word for word. If the `hook-writer` skill is installed, use it for the title and for opening-line options.
+5. **The look.** `clean` (default: white text, dark outline), `punch` (large capitals, each word lights up as it is said), or `boxed` (calm, dark text on a white box). Match the speaker's tone, or use what the user asks for.
+6. **Pictures and clips.** If the user supplied screenshots, photos or b-roll, attach each to the phrase it illustrates. If they supplied none, do not invent any. Mention once, after delivery, that adding two or three would help.
+
+`references/editing.md` has worked examples of each call.
+
+### 4. Render
+
+One command does the cut, framing, title, captions, sound and the check:
+
+```
+python3 <SKILL_DIR>/scripts/reel.py render CLIP \
+  --title "Stop billing by the hour" \
+  --hook "I doubled my income the month I stopped billing hourly" \
+  --drop "so, hey everyone, welcome back" \
+  --style punch \
+  --overlay "chart.png@three packages instead of one quote"
 ```
 
-This extracts 16kHz mono audio to a temp directory and runs local speech transcription with `local_files_only=True`. If the model is not cached, run the `setup.py --download-model` command it prints.
+Phrases for `--hook`, `--drop`, `--overlay` and `--zoom` are matched against the transcript, so copy them from it. A word or two off is tolerated. The video is saved as `CLIP-reel.mp4` in the current folder unless `--out` is given. Rendering takes roughly half the clip's length, and running `render` again with different choices does not transcribe again.
 
-### 4. Plan the edit (`edl.json`)
+Most used options (all of them are in `references/options.md`):
 
-Ask once for 2 or 3 overlay images or clips if none were given; continue without them if declined. Then generate `edl.json` before any rendering:
+| Option | What it does |
+|---|---|
+| `--title TEXT` | Title on screen from the first frame, for 4 seconds (`--title-seconds 0` keeps it up) |
+| `--hook LINE` | Move a spoken line to the very start |
+| `--drop LINE` | Cut a spoken line (repeat for more) |
+| `--style clean\|punch\|boxed` | Caption and title look |
+| `--overlay "FILE@PHRASE"` | Show a picture or clip while a phrase is spoken |
+| `--zoom PHRASE` | Punch in on the speaker while a phrase is spoken |
+| `--variant "HOOK :: TITLE"` | Also render another version with a different opening and title |
+| `--framing fit` | Keep the whole wide picture instead of cropping to the speaker |
+| `--listen` | Also listen to the finished video and confirm captions match the speech |
 
-```bash
-python3 <SKILL_DIR>/scripts/plan_edit.py \
-  --video <SOURCE_VIDEO> \
-  --transcript <WORK_DIR>/transcript.json \
-  --inspect <WORK_DIR>/inspect.json \
-  --title "<OPENING TITLE>" \
-  --out <WORK_DIR>/edl.json
+### 5. Read the check and look at the result
+
+`render` ends with an edit check. Every line is measured from the finished file:
+
+```
+[ ok ] Speaker   Face in frame in 6 of 6 sampled frames (crop framing).
+[look] Title     "..." does not fit clear of the speaker's face. Shorten it.
 ```
 
-Useful optional flags on `plan_edit.py`:
+Fix every `[FAIL]`. Read every `[look]` and act on it or tell the user why it is fine. Then look at the edit itself:
 
-- `--hook-line "<SPOKEN LINE>"` or `--hook-json <HOOK_HANDOFF.json>`: move a chosen opening line to the start (off by default).
-- `--caption-style plain` (default, 43 of 81) or `--caption-style highlight` (word-by-word, 21 of 81).
-- `--caption-words 3` (default, approximate from frame samples), or `--no-captions`.
-- `--no-title` or `--title-duration <SECONDS>`.
-- `--overlays PATH@START:END ...` and `--zoom-lines START:END ...`.
-- `--max-pause 0.4` (default, not measured), `--silence-db -40`, `--x-offset 0.5`.
-
-Note any duration warning printed by `plan_edit.py` (target 45 to 90s, median 65s). Never force cuts to hit a length target. Pause here if the user wants to edit `edl.json` by hand.
-
-### 5. Prepare cut spec
-
-```bash
-python3 <SKILL_DIR>/scripts/cut.py --edl <WORK_DIR>/edl.json --work-dir <WORK_DIR>
+```
+python3 <SKILL_DIR>/scripts/reel.py sheet CLIP-reel.mp4
 ```
 
-Standalone option: pass `--out <CUT_VIDEO>` instead of `--work-dir` to export a cut-only video.
+This saves one picture with six frames from across the video. If you can view images, open it and check the title, the framing and the captions with your own eyes. If you cannot, tell the user where it is.
 
-### 6. Prepare 9:16 reframe spec
+| The check says | Do this |
+|---|---|
+| Title does not fit clear of the face | Shorten the title, then render again |
+| Speaker sits outside the frame | Render again with `--framing fit` |
+| A caption has a wrong word | `reel.py fix WORK --replace "wrong=>right"`, then render again |
+| Longest pause feels slow | Render again with `--max-pause 0.3 --pause 0.18` |
+| The cut feels rushed | Render again with `--max-pause 0.6 --pause 0.35` |
+| Background sound too close to the voice | Pauses were cut cautiously from the transcript. Ask the user to listen once |
 
-```bash
-python3 <SKILL_DIR>/scripts/reframe.py --edl <WORK_DIR>/edl.json --work-dir <WORK_DIR>
+### 6. Hand it over
+
+Tell the user, in a few lines: where the video is, its length before and after, what you cut and why, which line you opened with, and anything the check flagged that you left alone. Then offer one next step, such as another style or two more openings with `--variant`.
+
+## Testing openings
+
+The opening decides most of what happens next, so render two or three and let the audience choose:
+
+```
+python3 <SKILL_DIR>/scripts/reel.py render CLIP --title "Stop billing by the hour" \
+  --hook "I doubled my income the month I stopped billing hourly" \
+  --variant "Most freelancers charge by the hour :: The pricing mistake freelancers make"
 ```
 
-Standalone option: pass `--in <VIDEO> --out <REFRAMED_VIDEO> [--x-offset 0.5]`.
+This saves `CLIP-reel.mp4` and `CLIP-reel-v2.mp4`. Each variant keeps every other choice and changes only the opening line and the title.
 
-### 7. Render frame-1 title layer
+## More
 
-```bash
-python3 <SKILL_DIR>/scripts/title.py --edl <WORK_DIR>/edl.json --work-dir <WORK_DIR>
-```
-
-Renders a transparent 1080x1920 RGBA PNG (`title.png`) visible from frame 1 using Pillow. Pass `--font <PATH>` to override system font discovery, or `--in` and `--out` for standalone burn-in.
-
-### 8. Render caption strip layers
-
-```bash
-python3 <SKILL_DIR>/scripts/captions.py --edl <WORK_DIR>/edl.json --work-dir <WORK_DIR>
-```
-
-Generates lower-middle RGBA caption strip PNGs plus `captions.ffconcat` from the mathematically remapped timestamps in `edl.json`. Pass `--in` and `--out` for standalone burn-in.
-
-### 9. Prepare user overlays
-
-```bash
-python3 <SKILL_DIR>/scripts/overlays.py --edl <WORK_DIR>/edl.json --work-dir <WORK_DIR>
-```
-
-Validates user-supplied image or clip overlays (or records an empty overlay list if none were provided). Pass `--overlay PATH@START:END` to add extras or `--in`/`--out` for standalone compositing.
-
-### 10. Single-encode render
-
-```bash
-python3 <SKILL_DIR>/scripts/render.py \
-  --edl <WORK_DIR>/edl.json \
-  --work-dir <WORK_DIR> \
-  --out <FINAL_VIDEO>
-```
-
-Combines cuts, VFR normalization, 9:16 crop, optional punch-in zooms, overlays, frame-1 title, and captions in one ffmpeg `-filter_complex_script` encode (`libx264`, `yuv420p`, `aac`, `+faststart`) and writes `<FINAL_VIDEO>.manifest.json`.
-
-### 11. Score the output
-
-```bash
-python3 <SKILL_DIR>/scripts/score.py <FINAL_VIDEO> --source <SOURCE_VIDEO>
-```
-
-Re-inspects the exported file (dimensions, audio, silence reduction, pause stats, and pixel verification of frame-1 title and caption cues/gaps via the render manifest) and prints the baseline scorecard. Share the full scorecard verbatim, including its closing disclaimer line, with the user.
+- `references/editing.md`: how to choose the opening line, the cuts and the title, with examples.
+- `references/options.md`: every option, the three looks, where text sits and why, files written, and troubleshooting.
+- `references/evidence.md`: what the defaults are based on, and what that evidence does not show.

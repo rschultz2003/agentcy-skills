@@ -10,12 +10,12 @@
 # Declare steps at the top level only (not in a pipeline or subshell).
 
 step "ruff lint" bash scripts/run_ruff.sh
-step "unit and hygiene tests" python3 -B -m unittest discover -s tests -t . -p "test_*.py" -v
+step "unit and hygiene tests" bash scripts/run_tests.sh
 
-if [ -f tests/pipeline/e2e_pipeline.py ]; then
-  soft "synthetic pipeline test" python3 -B -m unittest tests/pipeline/e2e_pipeline.py -v
+if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+  step "end-to-end pipeline tests" bash scripts/run_tests.sh --pipeline
 else
-  skip "synthetic pipeline test" "pipeline tests not added yet"
+  skip "end-to-end pipeline tests" "ffmpeg is not installed on this machine"
 fi
 
 steps_end

@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+"""reel.py: turn a raw talking clip into a finished 9:16 short video.
+
+    reel.py doctor [--fix]                 check this machine, download the speech model
+    reel.py prepare CLIP                   transcribe and analyse; prints the transcript
+    reel.py fix WORK --replace "a=>b"      correct misheard words before captions are made
+    reel.py render CLIP_OR_WORK [options]  cut, frame, title, caption, export, then check
+    reel.py sheet VIDEO                    save one picture of frames from across the video
+    reel.py check VIDEO                    re-run the edit check on a rendered video
+
+Everything runs on this machine. Nothing is uploaded.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from reel_lib import (  # noqa: E402
+    ANALYSIS_VERSION,
+    NOTE_NO_AUDIO,
+    NOTE_NO_SPEECH,
+    VERSION,
+    audio,
+    check,
+    draw,
+    faces,
+    media,
+    plan,
+    render,
+    speech,
+)
+from reel_lib import words as wordlib  # noqa: E402
+
+VIDEO_HINT = "Give the path to a video file, or to a work folder made by `reel.py prepare`."
+
+
+class UserError(Exception):
+    """Something the person running the command can fix."""
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
+
+
+def _work_dir(clip: Path, given: str | None) -> Path:
+    return Path(given).expanduser().resolve() if given else Path.cwd() / "reel-work" / clip.stem
+
+
+def _load_work(work: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        analysis = media.read_json(work / "analysis.json")
+        transcript = media.read_json(work / "transcript.json")
+    except FileNotFoundError as exc:
+        raise UserError(
+            f"{work} is not a prepared work folder. Run `reel.py prepare CLIP` first."
+        ) from exc
+    if analysis.get("version") != ANALYSIS_VERSION:
+        raise UserError(
+            f"{work} was prepared by a different version. Run `reel.py prepare CLIP` again."
+        )
+    return analysis, transcript
+
+
+def _stamp(clip: Path) -> list[int]:
+    """Size and modified time, to notice when a clip was replaced by another with the same name."""
+    stat = clip.stat()
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+def _envelope(work: Path):
+    wav = work / "audio.wav"
+    if not wav.is_file():
+        return None
+    samples, rate = media.read_wav(wav)
+    return audio.envelope_db(samples, rate)
+
+
+# ---------------------------------------------------------------- prepare
+
+
+def prepare(
+    clip: Path,
+    work: Path,
+    *,
+    model: str,
+    language: str | None,
+    vocab: str | None,
+    transcript: bool = True,
+    quiet: bool = False,
+) -> Path:
+    def say(text: str) -> None:
+        if not quiet:
+            print(text, flush=True)
+
+    info = media.probe(clip)
+    work.mkdir(parents=True, exist_ok=True)
+    warnings: list[str] = []
+    analysis: dict[str, Any] = {
+        "version": ANALYSIS_VERSION,
+        "probe": info,
+        "stamp": _stamp(clip),
+        "pauses": [],
+        "absorbed": 0,
+        "pause_source": "none",
+        "levels": None,
+        "loudness": None,
+    }
+    words: list[dict[str, Any]] = []
+    language_found = language or "unknown"
+
+    if info["has_audio"]:
+        say("Reading the audio...")
+        samples, rate = media.read_wav(media.extract_wav(clip, work / "audio.wav"))
+        env = audio.envelope_db(samples, rate)
+        levels = audio.measure_levels(env)
+        analysis["levels"] = {
+            "noise_db": levels.noise_db,
+            "speech_db": levels.speech_db,
+            "snr_db": round(levels.snr_db, 1),
+            "reliable": levels.reliable,
+        }
+        pauses = audio.find_pauses(env, levels)
+        if transcript:
+            say(f"Transcribing with the '{model}' speech model (first run loads it)...")
+            result = speech.transcribe(samples, model_name=model, language=language, vocab=vocab)
+            words, language_found = result["words"], result["language"]
+            if not words:
+                warnings.append(NOTE_NO_SPEECH)
+        pauses, absorbed = audio.merge_across_noises(
+            pauses, [(w["start"], w["end"]) for w in words]
+        )
+        source = "audio"
+        if words:
+            extra = audio.pauses_from_words(words, pauses)
+            if extra:
+                pauses = sorted(pauses + extra)
+                source = "audio and transcript" if levels.reliable else "transcript"
+        if not levels.reliable:
+            warnings.append(
+                "Background sound is close to the level of the voice, so pauses were taken "
+                "from the transcript and cut more cautiously."
+            )
+        analysis.update(
+            {"pauses": [list(p) for p in pauses], "absorbed": absorbed, "pause_source": source}
+        )
+        analysis["loudness"] = media.measure_loudness(clip)
+    else:
+        warnings.append(NOTE_NO_AUDIO)
+
+    say("Finding the speaker...")
+    analysis["face"] = faces.analyse(clip, info["duration"])
+    if info["hdr"]:
+        warnings.append(
+            "This is an HDR recording. It will be converted to standard colour on render."
+        )
+    analysis["warnings"] = warnings
+    media.write_json(work / "analysis.json", analysis)
+    media.write_json(
+        work / "transcript.json",
+        {"language": language_found, "model": model, "words": words, "fixes": []},
+    )
+    return work
+
+
+def describe(work: Path) -> str:
+    """Human and agent readable summary of a prepared clip."""
+    analysis, transcript = _load_work(work)
+    info, face, words = analysis["probe"], analysis.get("face", {}), transcript["words"]
+    framing = plan.layout.choose_framing(info["width"], info["height"], face)
+    shape = {
+        "full": "already vertical",
+        "crop": "cropped around the speaker" if face.get("found") else "centre crop",
+        "fit": "whole picture over a blurred background",
+    }[framing["mode"]]
+    lines = [
+        f"Clip      {Path(info['path']).name}  {info['width']}x{info['height']}  "
+        f"{info['duration']:.1f}s  {info['fps']:g} fps" + ("  HDR" if info["hdr"] else ""),
+        "Speaker   "
+        + (
+            f"face found in {face['seen']} of {face['sampled']} sampled frames"
+            if face.get("found")
+            else "no face found"
+        )
+        + f"; framing: {shape}",
+    ]
+    if analysis.get("levels"):
+        lv = analysis["levels"]
+        long_pauses = [p for p in analysis["pauses"] if p[1] - p[0] > plan.DEFAULTS["max_pause"]]
+        long_total = sum(b - a for a, b in long_pauses)
+        lines.append(
+            f"Audio     voice {lv['speech_db']:.0f} dB, background {lv['noise_db']:.0f} dB; "
+            f"{len(long_pauses)} long pauses ({long_total:.1f}s) will be tightened"
+        )
+    lines.append(f"Words     {len(words)} ({transcript.get('language', 'unknown')})")
+    for note in analysis.get("warnings", []):
+        lines.append(f"Note      {note}")
+    if not words:
+        return "\n".join(lines)
+
+    sents = wordlib.sentences(words)
+    retakes = set(wordlib.possible_retakes(sents))
+    lines += ["", "Transcript (source times). Read it before rendering:"]
+    for s in sents:
+        notes = []
+        fillers = [
+            w["text"] for w in words[s["first"] : s["last"] + 1] if wordlib.is_filler(w["text"])
+        ]
+        if fillers:
+            notes.append("filler removed: " + " ".join(fillers))
+        if s["n"] in retakes:
+            notes.append(f"looks like an earlier take of {s['n'] + 1}")
+        tail = f"   <- {'; '.join(notes)}" if notes else ""
+        lines.append(f"  {s['n']:>2}  {_clock(s['start'])}-{_clock(s['end'])}  {s['text']}{tail}")
+    lines += [
+        "",
+        "Next:",
+        f'  reel.py fix "{work}" --replace "misheard words=>correct words"     (only if needed)',
+        f'  reel.py render "{work}" --title "..." [--hook "opening line"] [--drop "line to cut"]',
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- fix
+
+
+def fix(work: Path, replacements: list[str]) -> list[str]:
+    _analysis, transcript = _load_work(work)
+    words = transcript["words"]
+    done: list[str] = []
+    for item in replacements:
+        if "=>" not in item:
+            raise UserError(f'Write replacements as "heard=>correct". Got: {item}')
+        find, replace = (part.strip() for part in item.split("=>", 1))
+        updated = wordlib.apply_fix(words, find, replace)
+        if updated is None:
+            raise UserError(
+                f'"{find}" is not in the transcript. Copy the words exactly as printed.'
+            )
+        words = updated
+        transcript.setdefault("fixes", []).append({"find": find, "replace": replace})
+        done.append(f'"{find}" -> "{replace}"')
+    transcript["words"] = words
+    media.write_json(work / "transcript.json", transcript)
+    return done
+
+
+# ---------------------------------------------------------------- render
+
+
+def _parse_overlay(text: str) -> dict[str, Any]:
+    """FILE@ANCHOR[@SECONDS][@MODE] where ANCHOR is a spoken phrase or source seconds."""
+    parts = [p.strip() for p in text.split("@")]
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        raise UserError(f'Write overlays as "file@spoken phrase" or "file@12.5". Got: {text}')
+    item: dict[str, Any] = {"file": parts[0]}
+    try:
+        item["at"] = float(parts[1])
+    except ValueError:
+        item["at"] = parts[1]
+    for extra in parts[2:]:
+        if extra in ("auto", "full", "card"):
+            item["mode"] = extra
+        else:
+            try:
+                item["seconds"] = float(extra)
+            except ValueError as exc:
+                raise UserError(f"Overlay option not understood: {extra}") from exc
+    return item
+
+
+def _edit_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    edit: dict[str, Any] = {}
+    if args.edit:
+        try:
+            edit.update(media.read_json(Path(args.edit).expanduser()))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise UserError(f"Could not read {args.edit}: {exc}") from exc
+    flags = {
+        "title": args.title,
+        "hook": args.hook,
+        "style": args.style,
+        "framing": args.framing,
+        "title_seconds": args.title_seconds,
+        "max_pause": args.max_pause,
+        "pause": args.pause,
+        "font": args.font,
+    }
+    edit.update({k: v for k, v in flags.items() if v is not None})
+    if args.drop:
+        edit["drop"] = list(edit.get("drop", [])) + args.drop
+    if args.zoom:
+        edit["zooms"] = list(edit.get("zooms", [])) + args.zoom
+    if args.overlay:
+        edit["overlays"] = list(edit.get("overlays", [])) + [
+            _parse_overlay(o) for o in args.overlay
+        ]
+    if args.no_captions:
+        edit["captions"] = False
+    if args.highlight:
+        edit["highlight"] = True
+    if args.no_highlight:
+        edit["highlight"] = False
+    if args.keep_fillers:
+        edit["keep_fillers"] = True
+    if args.punch_cuts:
+        edit["punch_cuts"] = True
+    if args.no_loudness:
+        edit["loudness"] = None
+    return edit
+
+
+def _variants(args: argparse.Namespace, edit: dict[str, Any]) -> list[dict[str, Any]]:
+    variants = list(edit.pop("variants", []) or [])
+    for text in args.variant or []:
+        hook, _, title = text.partition("::")
+        variants.append({"hook": hook.strip() or None, "title": title.strip() or None})
+    return variants
+
+
+def render_one(
+    work: Path, edit: dict[str, Any], out_path: Path, *, pop: bool, listen: bool = False
+) -> dict[str, Any]:
+    analysis, transcript = _load_work(work)
+    built = plan.build_plan(analysis, transcript["words"], edit, _envelope(work))
+    manifest = render.render(built, work, out_path, pop=pop)
+    report = check.run(out_path, manifest)
+    if listen:
+        report = _listen(report, out_path, built, transcript)
+    media.write_json(render.render_dir(work, out_path) / "check.json", report)
+    return report
+
+
+def _listen(report: dict[str, Any], video: Path, built: dict[str, Any], transcript: dict[str, Any]):
+    language = transcript.get("language")
+    sync = check.caption_sync(
+        video,
+        built,
+        model_name=transcript.get("model") or speech.DEFAULT_MODEL,
+        language=None if language in (None, "unknown") else language,
+    )
+    return check.add_sync(report, sync)
+
+
+def _find_manifest(video: Path, work: Path | None) -> Path:
+    """The manifest of the render that made `video`."""
+    roots = (
+        [work]
+        if work
+        else sorted((Path.cwd() / "reel-work").glob("*"))
+        + sorted((video.parent / "reel-work").glob("*"))
+    )
+    for root in roots:
+        candidate = root / "renders" / video.stem / "manifest.json"
+        if candidate.is_file() and Path(media.read_json(candidate)["output"]).resolve() == video:
+            return candidate
+    raise UserError(
+        f"No render record found for {video.name}. Pass --work with the work folder that made it "
+        "(by default ./reel-work/<clip name>)."
+    )
+
+
+# ---------------------------------------------------------------- sheet
+
+
+def contact_sheet(video: Path, out: Path, count: int = 6, work: Path | None = None) -> Path:
+    """Save one picture of frames from across a video, to look at an edit without playing it.
+
+    Shows the first frame, then frames spread through the video. When the render record
+    is found, the middle of each overlay is included so every overlay can be seen.
+    """
+    from PIL import Image, ImageDraw
+
+    info = media.probe(video)
+    total = float(info["duration"])
+    times = [0.0] + [total * k / count for k in range(1, count)]
+    try:
+        shown = media.read_json(_find_manifest(video, work))["plan"].get("overlays", [])
+    except UserError:
+        shown = []
+    for item in shown[: count - 1]:
+        middle = (float(item["start"]) + float(item["end"])) / 2
+        nearest = min(range(1, count), key=lambda k: abs(times[k] - middle))
+        times[nearest] = middle
+    times = sorted(min(t, max(0.0, total - 0.05)) for t in times)
+
+    tile_w, gap, label_h = 360, 12, 40
+    tile_h = round(tile_w * info["height"] / info["width"])
+    sheet = Image.new(
+        "RGB", (count * tile_w + (count + 1) * gap, tile_h + gap + label_h), (18, 18, 22)
+    )
+    pen = ImageDraw.Draw(sheet)
+    font = draw.pick_font(draw.STYLES["clean"]["caption"], 22, "0123456789")[0]
+    for k, at in enumerate(times):
+        left = gap + k * (tile_w + gap)
+        sheet.paste(media.grab_frame(video, at).resize((tile_w, tile_h)), (left, gap))
+        pen.text(
+            (left + tile_w // 2, gap + tile_h + label_h // 2),
+            _clock(at),
+            font=font,
+            fill=(210, 210, 216),
+            anchor="mm",
+        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return out
+
+
+# ---------------------------------------------------------------- doctor
+
+
+def doctor(fix_it: bool, model: str) -> bool:
+    import importlib.util
+    import shutil
+
+    rows: list[tuple[bool, str, str]] = []
+
+    def row(ok: bool, name: str, detail: str) -> None:
+        rows.append((ok, name, detail))
+
+    row(sys.version_info >= (3, 10), "Python 3.10+", sys.version.split()[0])
+    install_ffmpeg = (
+        "macOS: brew install ffmpeg | Linux: sudo apt-get install -y ffmpeg | "
+        "Windows: winget install ffmpeg"
+    )
+    for tool in ("ffmpeg", "ffprobe"):
+        row(bool(shutil.which(tool)), tool, "found" if shutil.which(tool) else install_ffmpeg)
+    for module, pip_name in (
+        ("PIL", "pillow>=10.1"),
+        ("numpy", "numpy"),
+        ("onnxruntime", "onnxruntime"),
+        ("faster_whisper", "faster-whisper"),
+    ):
+        present = importlib.util.find_spec(module) is not None
+        row(
+            present,
+            pip_name.split(">")[0],
+            "installed" if present else f"python3 -m pip install '{pip_name}'",
+        )
+    row(
+        all(
+            (draw.FONT_DIR / n).is_file()
+            for n in ("Montserrat.ttf", "ArchivoBlack-Regular.ttf", "Anton-Regular.ttf")
+        ),
+        "bundled fonts",
+        str(draw.FONT_DIR),
+    )
+    row(faces.MODEL_PATH.is_file(), "face detector", faces.MODEL_PATH.name)
+
+    ready = all(ok for ok, _, _ in rows)
+    if ready:
+        try:
+            speech.load_model(model, allow_download=fix_it)
+            row(True, f"speech model '{model}'", "on this machine")
+        except speech.SpeechError as exc:
+            row(False, f"speech model '{model}'", str(exc))
+    if all(ok for ok, _, _ in rows):
+        try:
+            row(True, "end-to-end test", _smoke_test(model))
+        except Exception as exc:  # report any failure in plain words
+            row(False, "end-to-end test", f"{type(exc).__name__}: {exc}")
+
+    print(f"reel-editor {VERSION} doctor")
+    width = max(len(name) for _, name, _ in rows)
+    for ok, name, detail in rows:
+        print(f"  {'[ ok ]' if ok else '[FAIL]'} {name.ljust(width)}  {detail}")
+    ok = all(good for good, _, _ in rows)
+    print(
+        "Ready."
+        if ok
+        else "Not ready. Fix the lines marked [FAIL] and run doctor again"
+        + ("." if fix_it else " (add --fix to download the speech model).")
+    )
+    return ok
+
+
+def _smoke_test(model: str) -> str:
+    """Make a two-second clip, run every stage on it, and check a video comes out."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        clip = root / "probe.mp4"
+        media.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1280x720:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=220:duration=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                str(clip),
+            ],
+            what="test clip",
+        )
+        started = time.time()
+        work = prepare(clip, root / "work", model=model, language="en", vocab=None, quiet=True)
+        out = root / "out.mp4"
+        report = render_one(work, {"title": "Test title"}, out, pop=True)
+        if not out.is_file() or any(
+            i["name"] in ("Format", "Title") and i["level"] == check.FAIL for i in report["items"]
+        ):
+            raise RuntimeError("the test render did not produce a valid video")
+        return f"transcribe, render and check ran in {time.time() - started:.0f}s"
+
+
+# ---------------------------------------------------------------- cli
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="reel.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    doc = sub.add_parser("doctor", help="check this machine and run a short end-to-end test")
+    doc.add_argument(
+        "--fix", action="store_true", help="download the speech model if it is missing"
+    )
+    doc.add_argument("--model", default=speech.DEFAULT_MODEL)
+
+    def speech_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--work", help="work folder (default: ./reel-work/<clip name>)")
+        p.add_argument(
+            "--model", default=speech.DEFAULT_MODEL, help="speech model size (default: small)"
+        )
+        p.add_argument("--language", help="language code such as en; omit to detect")
+        p.add_argument("--vocab", help="names and terms the speaker uses, to help spell them right")
+
+    prep = sub.add_parser("prepare", help="transcribe and analyse a clip; prints the transcript")
+    prep.add_argument("clip")
+    speech_args(prep)
+
+    show = sub.add_parser("transcript", help="print the transcript of a prepared clip again")
+    show.add_argument("work")
+
+    fx = sub.add_parser("fix", help="correct misheard words in the transcript")
+    fx.add_argument("work")
+    fx.add_argument("--replace", action="append", required=True, metavar='"heard=>correct"')
+
+    rd = sub.add_parser("render", help="make the finished video and check it")
+    rd.add_argument("target", help="a video file or a prepared work folder")
+    speech_args(rd)
+    rd.add_argument("--out", help="output file (default: ./<clip name>-reel.mp4)")
+    rd.add_argument("--edit", help="JSON file of edit choices (same names as the flags)")
+    rd.add_argument("--title", help="on-screen title for the opening seconds")
+    rd.add_argument(
+        "--title-seconds", type=float, help="how long the title stays (0 = whole video; default 4)"
+    )
+    rd.add_argument("--hook", help="a line from the transcript to move to the very start")
+    rd.add_argument(
+        "--drop",
+        action="append",
+        metavar="LINE",
+        help="a line from the transcript to cut (repeatable)",
+    )
+    rd.add_argument(
+        "--style", choices=sorted(draw.STYLES), help="caption and title look (default: clean)"
+    )
+    rd.add_argument("--highlight", action="store_true", help="colour each word as it is spoken")
+    rd.add_argument("--no-highlight", action="store_true")
+    rd.add_argument("--no-captions", action="store_true")
+    rd.add_argument(
+        "--overlay",
+        action="append",
+        metavar="FILE@PHRASE",
+        help='picture or clip shown while a phrase is spoken: "chart.png@three packages"',
+    )
+    rd.add_argument(
+        "--zoom",
+        action="append",
+        metavar="PHRASE",
+        help="punch in while this phrase is spoken (repeatable)",
+    )
+    rd.add_argument(
+        "--punch-cuts", action="store_true", help="alternate a slight zoom on every cut"
+    )
+    rd.add_argument(
+        "--variant",
+        action="append",
+        metavar='"HOOK :: TITLE"',
+        help="render an extra version with this hook and title (repeatable)",
+    )
+    rd.add_argument("--framing", choices=["auto", "crop", "fit"])
+    rd.add_argument(
+        "--max-pause",
+        type=float,
+        help="pauses up to this many seconds are left alone (default 0.45)",
+    )
+    rd.add_argument(
+        "--pause", type=float, help="longer pauses are shortened to this (default 0.25)"
+    )
+    rd.add_argument("--keep-fillers", action="store_true", help="keep um and uh")
+    rd.add_argument("--no-loudness", action="store_true", help="leave the volume as recorded")
+    rd.add_argument("--no-motion", action="store_true", help="captions appear without the pop-in")
+    rd.add_argument("--font", help="path to a .ttf or .otf to use instead of the bundled fonts")
+    rd.add_argument(
+        "--listen",
+        action="store_true",
+        help="also listen to the finished video and confirm captions match the speech",
+    )
+
+    sh = sub.add_parser("sheet", help="save one picture of frames from across a finished video")
+    sh.add_argument("video")
+    sh.add_argument("--out", help="picture to write (default: <video name>-frames.png beside it)")
+    sh.add_argument("--work", help="work folder that rendered it, to include every overlay")
+
+    ck = sub.add_parser("check", help="re-run the edit check on a rendered video")
+    ck.add_argument("video")
+    ck.add_argument(
+        "--work", help="work folder that rendered it (default: found under ./reel-work)"
+    )
+    ck.add_argument(
+        "--listen",
+        action="store_true",
+        help="also listen to the video and confirm captions match the speech",
+    )
+    ck.add_argument("--json", action="store_true", help="print the report as JSON")
+    return parser
+
+
+def _resolve_target(args: argparse.Namespace) -> Path:
+    target = Path(args.target).expanduser().resolve()
+    if target.is_dir():
+        return target
+    if not target.is_file():
+        raise UserError(f"{target} does not exist. {VIDEO_HINT}")
+    work = _work_dir(target, args.work)
+    if (work / "analysis.json").is_file():
+        saved = media.read_json(work / "analysis.json")
+        if saved.get("stamp") == _stamp(target) and saved.get("version") == ANALYSIS_VERSION:
+            return work
+        print(f"{target.name} is being prepared again (the clip or this tool has changed).")
+    prepare(target, work, model=args.model, language=args.language, vocab=args.vocab)
+    return work
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "doctor":
+            return 0 if doctor(args.fix, args.model) else 1
+
+        if args.command == "prepare":
+            clip = Path(args.clip).expanduser().resolve()
+            if not clip.is_file():
+                raise UserError(f"{clip} does not exist.")
+            work = prepare(
+                clip,
+                _work_dir(clip, args.work),
+                model=args.model,
+                language=args.language,
+                vocab=args.vocab,
+            )
+            print()
+            print(describe(work))
+            return 0
+
+        if args.command == "transcript":
+            print(describe(Path(args.work).expanduser().resolve()))
+            return 0
+
+        if args.command == "fix":
+            work = Path(args.work).expanduser().resolve()
+            for line in fix(work, args.replace):
+                print(f"Fixed {line}")
+            return 0
+
+        if args.command == "render":
+            work = _resolve_target(args)
+            edit = _edit_from_args(args)
+            variants = _variants(args, edit)
+            analysis, _ = _load_work(work)
+            stem = Path(analysis["probe"]["path"]).stem
+            out = (
+                Path(args.out).expanduser().resolve()
+                if args.out
+                else Path.cwd() / f"{stem}-reel.mp4"
+            )
+            if out.suffix.lower() != ".mp4":
+                raise UserError("The output file name must end in .mp4.")
+            jobs = [(out, edit)]
+            for n, variant in enumerate(variants, start=2):
+                jobs.append(
+                    (
+                        out.with_name(f"{out.stem}-v{n}{out.suffix}"),
+                        {**edit, **{k: v for k, v in variant.items() if v}},
+                    )
+                )
+            worst = "ok"
+            for path, choices in jobs:
+                started = time.time()
+                report = render_one(work, choices, path, pop=not args.no_motion, listen=args.listen)
+                print(check.format_report(report))
+                print(f"Saved {path}  ({time.time() - started:.0f}s)\n")
+                worst = max(worst, report["verdict"], key=["ok", "look", "fail"].index)
+            return 0 if worst != "fail" else 2
+
+        if args.command == "sheet":
+            video = Path(args.video).expanduser().resolve()
+            if not video.is_file():
+                raise UserError(f"{video} does not exist.")
+            out = (
+                Path(args.out).expanduser().resolve()
+                if args.out
+                else video.with_name(f"{video.stem}-frames.png")
+            )
+            work = Path(args.work).expanduser().resolve() if args.work else None
+            print(f"Saved {contact_sheet(video, out, work=work)}")
+            return 0
+
+        if args.command == "check":
+            video = Path(args.video).expanduser().resolve()
+            if not video.is_file():
+                raise UserError(f"{video} does not exist.")
+            work = Path(args.work).expanduser().resolve() if args.work else None
+            manifest_path = _find_manifest(video, work)
+            manifest = media.read_json(manifest_path)
+            report = check.run(video, manifest)
+            if args.listen:
+                _analysis, transcript = _load_work(manifest_path.parent.parent.parent)
+                report = _listen(report, video, manifest["plan"], transcript)
+            print(json.dumps(report, indent=2) if args.json else check.format_report(report))
+            return 0 if report["verdict"] != "fail" else 2
+    except (UserError, media.MediaError, speech.SpeechError, ValueError) as exc:
+        print(f"reel.py: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
