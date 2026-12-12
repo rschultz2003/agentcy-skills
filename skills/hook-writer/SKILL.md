@@ -1,126 +1,116 @@
 ---
 name: hook-writer
-description: Find, write, and score short-form video openings and matching first-second on-screen titles from a topic, transcript, or draft script.
+description: Write the opening line and on-screen title for a short video such as a Reel, TikTok or Short, working from a topic, a draft script or a transcript, and return ten openings in the speaker's own voice with the strongest one picked and explained.
 ---
 
 # Hook Writer
 
-Produce the strongest opening line, first-second on-screen title, and payoff ending for a short-form talking video, and explain why the recommendation wins.
+The first sentence of a short video decides whether a stranger keeps watching. This skill writes that sentence, and the few words of text that sit on screen with it.
 
-## Evidence and boundaries
+Give it a topic, a draft script, or the transcript of something already recorded. It returns ten openings in the speaker's voice, each with a matching on-screen title, a pick, and a reason. It needs no tools and no setup, so it works in any agent, or pasted into any chat.
 
-- Dataset basis: 81 viral short-form videos (46 Instagram, 35 X), including 25 from small accounts under 50k followers.
-- What the counts describe: what those 81 viral videos have in common.
-- Comparison finding: across 17 small creators (17 hits vs 47 of their own ordinary videos), the baseline edit (first-second text, captions, overlays) was the same on both.
-- Interpretation boundary: the claim that the idea and opening line separate hits from ordinary videos is an interpretation, not a measured causal result.
-- Rubric boundary: the scoring rubric is a heuristic judgement aid for picking among drafts. Scores do not predict views.
+## What to work from
 
-## Inputs
+One of these is enough:
 
-Accept one of three starting points:
+- **A topic.** "Why I stopped billing by the hour." You write openings to record.
+- **A draft script.** You sharpen its first line, often by promoting a line from later in the script.
+- **A transcript.** The best opening is usually already in the recording, somewhere after the first thirty seconds. You find it, so an editor can move it to the front with no re-recording.
 
-1. **Topic brief**: an idea, takeaway, or outline for a video not yet scripted.
-2. **Draft script**: a written script whose opening needs sharpening.
-3. **Raw transcript**: spoken text from an existing recording (plain text or timestamped JSON), where a stronger line may already sit later in the clip.
+Three things make the result better. Use them when given. When they are missing, infer them, say what you assumed in one line, and carry on. Do not open with a list of questions.
 
-If the target viewer is not stated, infer the most concrete viewer the content serves and state that assumption before writing hooks.
+- **Who it is for.** One real kind of person: "freelance designers with two years of clients", not "creators".
+- **What the viewer gets.** The one thing they know or can do by the end.
+- **How the speaker talks.** A caption or two they wrote, or the transcript itself. Match their words, rhythm and bluntness. A hook they would never say out loud is a wrong hook.
 
-## Workflow (5 steps)
+## How to write them
 
-### Step 1: Extract candidate openings
+**Start from the payoff.** A hook is a promise. Write down, in one plain sentence, what the video delivers. Every opening must be a promise that sentence keeps. An opening the video cannot pay off is bait: leave it out, however good it sounds.
 
-- **If the input is a transcript**: list every spoken line that could open the video, including strong lines buried in the middle or near the end that an editor could move to the front.
-- **If the input is a draft script**: quote the current opening line plus 2 to 4 strong lines or facts from the body that could lead instead.
-- **If the input is a topic brief**: state the core payoff (what the viewer actually gets by the end) and the intended audience in one line each.
+**Use more than one way in.** Write across at least four of these six, because the kind that suits a topic is rarely the first one tried:
 
-### Step 2: Classify into the 6 observed hook types
+| Way in | What it does | Sounds like |
+|---|---|---|
+| Result or number | Leads with the outcome | "I doubled my income the month I stopped billing hourly." |
+| Question | Asks what the viewer already wonders | "Why do the busiest freelancers earn the least?" |
+| Story | Drops into a moment | "Last March a client asked me for a refund." |
+| Strong claim | States the conclusion first | "Hourly billing is the most expensive mistake in freelancing." |
+| Against the grain | Contradicts advice the viewer has heard | "Raising your rate is the wrong way to earn more." |
+| Show it | Lets something on screen do the work | (holding two invoices) "Same client. Same work. One paid triple." |
 
-Read [references/hook-types.md](references/hook-types.md) and classify each candidate line (or the input's natural angles) into one of the six hook types observed in the 81-video set:
+`references/kinds.md` has patterns and more examples for each.
 
-- **Question** (21 of 81 overall; 8 of 25 small accounts)
-- **Story open** (17 of 81; 6 of 25 small accounts)
-- **Bold claim** (15 of 81; 4 of 25 small accounts)
-- **Visual surprise** (13 of 81; 2 of 25 small accounts)
-- **Contrarian take** (8 of 81; 1 of 25 small accounts)
-- **Number or result** (7 of 81; 4 of 25 small accounts)
+**Make each one sayable and specific.**
 
-Load [references/examples.md](references/examples.md) when you need more real short examples across niches. Note that visual surprise skewed toward large accounts (11 of 13 over 50k followers), while questions, story opens, bold claims, and numbers or results made up 22 of the 25 small-account breakouts.
+- It should be said in one breath: three or four seconds, usually under fifteen words. That is a guide, not a limit. A longer line that lands beats a short one that does not.
+- Prefer a number, a name or a thing you can picture to an abstraction. "Forty custom quotes" beats "a lot of proposals".
+- One idea. If there is an "and", there are probably two hooks.
+- No warm-up. Delete "So", "Hey everyone", "In this video", "Let me tell you" and see if anything is lost.
+- It must make sense to someone who has heard nothing else. "And that changed everything" does not.
+- Read it aloud in your head. If the speaker would stumble, rewrite it.
 
-### Step 3: Write 5 options with matching first-second titles
+**Do not invent the speaker's life.** A `new` opening may state a result, a number or a story only if it is in what you were given. If you are offering one that is not, mark it `only if true` so the speaker can check it against their own experience before recording it.
 
-Write **5 distinct opening options** spanning **at least 3 of the 6 hook types**:
+**From a transcript, mark what was said.** Quote lines that are already in the recording exactly, word for word, and mark them `said`. An editor can move those to the front. Mark anything you wrote yourself `new`: it needs recording. Always include at least three `said` options when the transcript has them.
 
-- Keep every spoken hook line to **12 words or fewer** so it can be spoken cleanly in under 3 seconds.
-- Use plain spoken language with zero throat-clearing ("Hey guys", "In today's video", "Here's the thing").
-- When working from a raw transcript for editing, include at least one option that uses a verbatim line (<= 12 words) already spoken in the recording so it can be moved to the front without re-recording.
-- Pair every option with a matching **first-second on-screen title**. First-second on-screen text appeared in 69 of 81 videos overall and 25 of 25 small-account videos. Keep the on-screen title readable on mute (8 words or fewer: heuristic default, not measured).
+**Pair every opening with an on-screen title.** Three to seven words, readable with the sound off, saying what the viewer gets. Take a different angle from the spoken line: the eye reads one while the ear hears the other, so two angles on the same promise beat the same words twice.
 
-### Step 4: Score every option and recommend one
+## What to return
 
-Read [references/rubric.md](references/rubric.md) and score all 5 options in a markdown table across the 5 criteria (1 to 5 each, max 25):
+Plain text, in this shape, and nothing else:
 
-1. **Specificity**
-2. **Curiosity gap**
-3. **Audience relevance**
-4. **Speakable under 3 seconds**
-5. **Payoff integrity**
+```
+For: freelance designers a couple of years in
+Delivers: how to price by outcome instead of by the hour
+Voice: direct, first person, no jargon (assumed from the draft)
 
-Apply these non-negotiable rules:
+ 1. "I doubled my income the month I stopped billing hourly."
+    Title: Stop billing by the hour          result, said
+ 2. "Why do the busiest freelancers earn the least?"
+    Title: The hourly rate trap              question, new
+ 3. "My rate went up four times last year and nobody left."
+    Title: Raise prices every quarter        result, new, only if true
+ ... to 10
 
-- Label the table as `heuristic, not measured` and state that scores do not predict views.
-- **Hard fail on bait**: if the video content cannot genuinely deliver on the hook (Payoff integrity fail), mark the option `FAIL` regardless of total score and never recommend it.
-- Recommend **one** winning option and explain in 2 to 3 plain sentences why it beats the other passing options.
+Pick: 1. It is a result, it is already in the recording, and the video
+spends its whole length explaining exactly how.
+Test against: 4. It opens on the mistake instead of the win, which may
+pull in people who have not started freelancing yet.
 
-### Step 5: Suggest a payoff ending
-
-Write one concrete ending line or closing beat that directly pays off the open loop from the winning hook.
-
-Dataset context for endings in the 81-video set (non-exclusive category counts):
-
-- **Punchline or emotional line**: 31 of 81
-- **Call to action**: 18 of 81
-- **Hard cut**: 17 of 81
-
-Endings in the dataset leaned toward a punchline or emotional line over a call to action (31 vs 18). Close the loop from the hook first; add a call to action only if there is a genuine next step that fits the video.
-
-## Handoff to reel-editor
-
-Finish every run with a compact JSON block that can be saved (for example as `hook.json`) and passed directly to `reel-editor` via `plan_edit.py --hook-json hook.json`:
-
-```json
-{
-  "hook_line": "Exact spoken opening line (12 words or fewer)",
-  "title_text": "Short first-second on-screen title",
-  "hook_type": "question | story open | bold claim | visual surprise | contrarian take | number or result",
-  "ending_note": "One-sentence payoff ending that closes the opening loop"
-}
+Ending: "Price the outcome. The hours are your business, not theirs."
 ```
 
-- When editing an existing clip from a transcript, set `hook_line` to the exact spoken phrase in the transcript if you want `reel-editor` to move that segment to the front.
-- When preparing a new recording from a topic or draft script, set `hook_line` to the exact opening line to say first on camera.
+Then one line offering to refine: "Tell me which are close and what is off, and I will write five more in that direction."
 
-## Output check (mechanical verification)
+Rules for the pick:
 
-Save your markdown output (or the JSON handoff block as `hook.json`) and run the bundled checker so word caps, option counts, hook-type coverage, and JSON syntax are verified mechanically:
+- Choose by judgement and say why in two sentences: what it promises, and why this video keeps that promise better than the others.
+- Prefer a `said` line when one is nearly as strong as a `new` one. It costs nothing to use.
+- Name one runner-up worth testing against it, with what the difference might show.
+- Do not score with numbers. A table of scores looks like measurement and is not.
 
-```bash
-python3 scripts/check_hooks.py output.md
-python3 scripts/check_hooks.py --handoff hook.json
+## Refining
+
+When the user reacts ("3 is close but too salesy", "more like 7", "shorter"), write five new openings in that direction. Keep what they liked, change what they named, and keep the voice. Do not start again from ten unrelated lines.
+
+## Handing over to an editor
+
+If the video is already recorded and the `reel-editor` skill is installed, finish with the command that renders the pick and the runner-up as two versions:
+
+```
+python3 <REEL_EDITOR_DIR>/scripts/reel.py render CLIP \
+  --hook "I doubled my income the month I stopped billing hourly" \
+  --title "Stop billing by the hour" \
+  --variant "Most freelancers charge by the hour :: The hourly rate trap"
 ```
 
-Before returning your answer, confirm `check_hooks.py` prints `OK` and verify the editorial checks:
+Only `said` lines can be passed as `--hook`: the editor moves words that were spoken, it does not create speech.
 
-- Every candidate line listed in Step 1 is classified in Step 2.
-- Rubric table is labelled `heuristic, not measured`, with any bait or unsupported hook marked `FAIL` and excluded.
-- Spoken cadence is checked out loud separately from the 12-word written cap (numbers and abbreviations expand when spoken).
-- One clear winner, one payoff ending citing the ending counts, and one valid JSON handoff block.
+## What this cannot tell you
 
-## References and worked examples
+Nobody can tell from a line of text how a video will do. This skill makes openings clearer, more specific and more honest, and gives a reasoned pick. Which one works is found out by posting, which is why the output names a runner-up to test. `references/kinds.md` describes the small study behind the six ways in and what it does and does not show.
 
-- [scripts/check_hooks.py](scripts/check_hooks.py): mechanical validator for option count, hook types, word cap, and handoff JSON.
-- [references/hook-types.md](references/hook-types.md): definitions, counts, and 3 to 5 dataset examples per hook type.
-- [references/rubric.md](references/rubric.md): 5-criterion scoring rubric, hard-fail rule, and hook-killer checklist (heuristic, not measured).
-- [references/examples.md](references/examples.md): real <=12-word hook lines from the 81-video dataset with creator handles and URLs.
-- [examples/01-software-engineering.md](examples/01-software-engineering.md): raw transcript dry run.
-- [examples/02-personal-finance.md](examples/02-personal-finance.md): draft script dry run (includes a bait hard-fail).
-- [examples/03-home-cooking.md](examples/03-home-cooking.md): topic brief dry run.
+## More
+
+- `references/kinds.md`: each way in, with patterns, examples and when it suits.
+- `references/examples.md`: three worked runs, from a transcript, a draft and a topic.
