@@ -81,6 +81,8 @@ def merged_edit(edit: dict[str, Any] | None) -> dict[str, Any]:
             "no longer than `max_pause` (--max-pause)."
         )
     try:
+        if isinstance(out["title_seconds"], bool):
+            raise TypeError("yes or no is not a number of seconds")
         out["title_seconds"] = float(out["title_seconds"])
     except (TypeError, ValueError) as exc:
         raise ValueError("`title_seconds` (--title-seconds) must be a number of seconds.") from exc
