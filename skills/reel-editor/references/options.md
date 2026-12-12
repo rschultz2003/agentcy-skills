@@ -112,7 +112,7 @@ The source clip is only ever read.
 | A package is missing | `python3 -m pip install pillow numpy onnxruntime faster-whisper`. If pip refuses to install system-wide, make a virtual environment first: `python3 -m venv ~/.reel-venv && ~/.reel-venv/bin/pip install pillow numpy onnxruntime faster-whisper`, then run `reel.py` with `~/.reel-venv/bin/python` |
 | "is not said in this recording" | The `--hook` line was not found. Use its number from the transcript |
 | "Could not find ... so nothing was dropped" | Same, for `--drop` |
-| "The title is too long to fit on screen" | Shorten it. Seven words or fewer is the aim |
+| "The title is too long to fit on screen" or "does not fit on screen" | Shorten it, or use shorter words. Seven words or fewer is the aim |
 | "something went wrong that this tool did not expect" | A bug. Run the same command with `REEL_DEBUG=1` in front and report what it prints |
 | "was prepared by a different version" | Run `prepare` on the clip again |
 | Captions misspell a name | `fix WORK --replace "wrong=>right"`, then render again. Or prepare again with `--vocab "Name, Term"` |

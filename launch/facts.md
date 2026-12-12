@@ -45,7 +45,7 @@ Facts about the two skills, each checked against the code or against [`proof/REA
 - **It checks its own work.** Every render ends with a report measured from the finished file, and `--listen` transcribes the result to confirm the captions match what is heard.
 - **Three looks** with open-licence fonts bundled, so output is the same on every machine.
 - **Memory stays flat on long clips.** A 4 minute 36 second clip with 73 cuts rendered with ffmpeg at 420 MB.
-- **It was reviewed before release.** An independent reviewer was asked to break it, and a second agent then checked the fixes. Between them they found more than twenty faults, listed with their fixes in `proof/README.md`.
+- **It was reviewed before release.** An independent reviewer was asked to break it, and another agent then checked the fixes. Between them they found more than twenty faults, listed with their fixes in `proof/README.md`.
 - **`hook-writer` needs no tools.** It returns ten openings with on-screen titles from a topic, a draft or a transcript, and marks which lines are already in the recording.
 - **Tests.** 96 unit tests and 20 end-to-end tests, run by hand before each merge, with no recorded media in the repository.
 
