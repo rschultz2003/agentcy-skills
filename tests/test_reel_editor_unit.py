@@ -439,6 +439,9 @@ class TestPlan(unittest.TestCase):
         for bad in ("loud", 5, -60, [1]):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 plan.merged_edit({"loudness": bad})
+        with self.assertRaises(ValueError) as raised:
+            plan.merged_edit({"title_seconds": "abc"})
+        self.assertIn("title_seconds", str(raised.exception))
 
     def test_an_opening_line_with_no_sound_of_its_own_stays_where_it_is(self) -> None:
         # The speech model sometimes writes a stray word that runs on into a pause. Asked to
@@ -828,6 +831,20 @@ class TestRenderCommand(unittest.TestCase):
         self.assertIn("crop=1080:1920", graph)
         self.assertEqual(cmd[-1], str(self.work / "out.mp4"))
 
+    def test_a_clip_replaced_since_it_was_prepared_is_not_rendered_from_old_notes(self) -> None:
+        clip = self.work / "talk.mp4"
+        clip.write_bytes(b"the first recording")
+        prepared = dict(self.analysis, version=reel.ANALYSIS_VERSION, stamp=reel._stamp(clip))
+        prepared["probe"] = dict(prepared["probe"], path=str(clip))
+        media.write_json(self.work / "analysis.json", prepared)
+        media.write_json(
+            self.work / "transcript.json", {"language": "en", "model": "small", "words": self.words}
+        )
+        clip.write_bytes(b"a different, longer recording")
+        with self.assertRaises(reel.UserError) as raised:
+            reel.render_one(self.work, {}, self.work / "out.mp4", pop=True)
+        self.assertIn("has changed since", str(raised.exception))
+
     def test_a_clip_that_has_moved_is_named_instead_of_a_bare_failure(self) -> None:
         built = plan.build_plan(self.analysis, self.words, {})
         with self.assertRaises(media.MediaError) as raised:
@@ -976,6 +993,10 @@ class TestCheckAndCli(unittest.TestCase):
         self.assertEqual(reel._parse_overlay("b.mp4@12.5s")["at"], "12.5s")
         self.assertEqual(reel._parse_overlay("chart.png@5@3")["at"], "5")
         self.assertEqual(
+            reel._parse_overlay("chart.png@three packages@2.5s"),
+            {"file": "chart.png", "at": "three packages", "seconds": 2.5},
+        )
+        self.assertEqual(
             reel._parse_overlay("shot@2x.png@biggest mistake@3"),
             {"file": "shot@2x.png", "at": "biggest mistake", "seconds": 3.0},
         )
@@ -1059,7 +1080,10 @@ class TestCheckAndCli(unittest.TestCase):
     def test_an_overlay_file_with_an_at_sign_wins_when_it_exists(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             shot = Path(tmp) / "shot@2x.png"
+            # Read from the right alone, this one would be the file "shot" for 5 seconds.
+            self.assertEqual(reel._parse_overlay(f"{shot}@5")["file"], str(shot.parent / "shot"))
             shot.write_bytes(b"x")
+            self.assertEqual(reel._parse_overlay(f"{shot}@5"), {"file": str(shot), "at": "5"})
             self.assertEqual(
                 reel._parse_overlay(f"{shot}@12.5s"), {"file": str(shot), "at": "12.5s"}
             )
