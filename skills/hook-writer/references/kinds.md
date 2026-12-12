@@ -15,7 +15,7 @@ Suits: anything with a real, checkable outcome. The number must be true and the 
 
 ## Question
 
-Ask what the viewer is already half wondering, so they stay for the answer.
+Ask what the viewer is already half wondering, and answer it in the video.
 
 - Pattern: "Why do [people like you] [surprising thing]?" / "What happens if you [specific act]?"
 - "Why do the busiest freelancers earn the least?"

@@ -500,8 +500,11 @@ def title_layout(text: str, style: str, framing: dict[str, Any], custom_font: st
     # little as it can, and let the check say so.
     placed = attempt(layout.TITLE_TOP, layout.TITLE_TOP + 430, 0.8, start=0.62)
     if not placed["fits"]:
+        count = len(shown.split())
         raise TitleTooLong(
-            f"The title is too long to fit on screen ({len(shown.split())} words). "
+            "The title has a word too long to fit on screen. Use shorter words."
+            if count == 1
+            else f"The title is too long to fit on screen ({count} words). "
             "Use seven words or fewer."
         )
     placed.update({"place": "top", "clear": False})

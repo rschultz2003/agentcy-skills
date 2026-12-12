@@ -68,6 +68,8 @@ def _load_work(work: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         raise UserError(
             f"{work} is not a prepared work folder. Run `reel.py prepare CLIP` first."
         ) from exc
+    except ValueError as exc:
+        raise UserError(f"{exc} Delete {work} and run `reel.py prepare CLIP` again.") from exc
     if analysis.get("version") != ANALYSIS_VERSION:
         raise UserError(
             f"{work} was prepared by a different version. Run `reel.py prepare CLIP` again."
@@ -137,6 +139,11 @@ def prepare(
             warnings.append(
                 f"The sound runs {(len(samples) - wanted) / rate:.1f}s longer than the picture. "
                 "The extra sound was left out."
+            )
+        elif wanted - len(samples) > rate // 4:
+            warnings.append(
+                f"The sound stops {(wanted - len(samples)) / rate:.1f}s before the picture "
+                "does. The rest is silent."
             )
         # Line the sound up with the picture: cut what runs past it, pad what stops short.
         samples = np.pad(samples[:wanted], (0, max(0, wanted - len(samples))))
@@ -297,31 +304,51 @@ def fix(work: Path, replacements: list[str]) -> list[str]:
 # ---------------------------------------------------------------- render
 
 
-def _parse_overlay(text: str) -> dict[str, Any]:
-    """FILE@ANCHOR[@SECONDS][@MODE] where ANCHOR is a spoken phrase or source seconds.
+OVERLAY_HELP = (
+    'Write overlays as "file@spoken phrase", "file@5" for line 5 of the transcript, or '
+    '"file@12.5s" for a time in the clip.'
+)
 
-    Read from the right, so a file name with an "@" in it (shot@2x.png) still works.
+
+def _overlay_tail(parts: list[str], item: dict[str, Any]) -> list[str]:
+    """Take the optional seconds and mode off the right-hand end, in either order."""
+    parts = list(parts)
+    for _ in range(2):
+        if len(parts) < 2:
+            break
+        if "mode" not in item and parts[-1] in ("full", "card"):
+            item["mode"] = parts.pop()
+            continue
+        if "seconds" not in item:
+            try:
+                item["seconds"] = float(parts[-1])
+            except ValueError:
+                break
+            parts.pop()
+    return parts
+
+
+def _parse_overlay(text: str) -> dict[str, Any]:
+    """FILE@ANCHOR[@SECONDS][@MODE].
+
+    ANCHOR is a spoken phrase, a line number from the transcript, or a time such as 12.5s.
+    A file name may hold an "@" of its own (shot@2x.png): when a file of that name exists
+    it wins, and otherwise the text is read from the right.
     """
     parts = [p.strip() for p in str(text).split("@")]
-    item: dict[str, Any] = {}
-    while len(parts) > 2 and "mode" not in item and parts[-1] in ("full", "card"):
-        item["mode"] = parts.pop()
-    if len(parts) > 2 and "seconds" not in item:
-        try:
-            item["seconds"] = float(parts[-1])
-            parts.pop()
-        except ValueError:
-            pass
-    if len(parts) > 2 and "mode" not in item and parts[-1] in ("full", "card"):
-        item["mode"] = parts.pop()
-    if len(parts) < 2 or not parts[-1] or not "@".join(parts[:-1]).strip():
-        raise UserError(f'Write overlays as "file@spoken phrase" or "file@12.5". Got: {text}')
-    item["file"] = "@".join(parts[:-1])
-    try:
-        item["at"] = float(parts[-1])
-    except ValueError:
-        item["at"] = parts[-1]
-    return item
+    for k in range(len(parts) - 1, 0, -1):  # the longest leading part that is a real file
+        name = "@".join(parts[:k])
+        if name and Path(name).expanduser().is_file():
+            item: dict[str, Any] = {}
+            anchor = "@".join(_overlay_tail(parts[k:], item)).strip()
+            if not anchor:
+                raise UserError(f"{OVERLAY_HELP} Got: {text}")
+            return {"file": name, "at": anchor, **item}
+    item = {}
+    rest = [parts[0], *_overlay_tail(parts[1:], item)] if len(parts) > 2 else parts
+    if len(rest) < 2 or not rest[-1] or not "@".join(rest[:-1]).strip():
+        raise UserError(f"{OVERLAY_HELP} Got: {text}")
+    return {"file": "@".join(rest[:-1]), "at": rest[-1], **item}
 
 
 def _edit_from_args(args: argparse.Namespace) -> dict[str, Any]:
@@ -329,8 +356,8 @@ def _edit_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if args.edit:
         try:
             loaded = media.read_json(Path(args.edit).expanduser())
-        except (OSError, json.JSONDecodeError) as exc:
-            raise UserError(f"Could not read {args.edit}: {exc}") from exc
+        except OSError as exc:
+            raise UserError(f"Could not read {args.edit}: {exc.strerror or exc}") from exc
         if not isinstance(loaded, dict):
             raise UserError(f'{args.edit} must hold named options, such as {{"title": "..."}}.')
         edit.update(loaded)
@@ -667,7 +694,8 @@ def _parser() -> argparse.ArgumentParser:
         "--overlay",
         action="append",
         metavar="FILE@PHRASE",
-        help='picture or clip shown while a phrase is spoken: "chart.png@three packages"',
+        help='picture or clip shown while a phrase is spoken: "chart.png@three packages". '
+        'A line number ("chart.png@5") or a time ("chart.png@12.5s") also works',
     )
     rd.add_argument(
         "--zoom",
@@ -726,33 +754,73 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _speech_options(args: argparse.Namespace, heard: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    """Whether the speech options asked for now match the transcript, and the full set to use.
+
+    An option that is not given keeps the value the transcript was made with, so adding
+    --vocab does not quietly undo an earlier --language.
+    """
+    asked = heard.get("asked", {})
+    earlier_model = heard.get("model")
+    same = (
+        (args.model is None or args.model == earlier_model)
+        and (args.language is None or args.language == asked.get("language"))
+        and (args.vocab is None or args.vocab == asked.get("vocab"))
+    )
+    options = {
+        "model": args.model
+        or (earlier_model if earlier_model not in ("none", "scripted") else None),
+        "language": args.language if args.language is not None else asked.get("language"),
+        "vocab": args.vocab if args.vocab is not None else asked.get("vocab"),
+    }
+    return same, options
+
+
 def _resolve_target(args: argparse.Namespace) -> Path:
     target = Path(args.target).expanduser().resolve()
     if target.is_dir():
+        if args.model is None and args.language is None and args.vocab is None:
+            return target
+        _analysis, heard = _load_work(target)
+        same, options = _speech_options(args, heard)
+        if same:
+            return target
+        clip = Path(str(_analysis.get("probe", {}).get("path", "")))
+        if clip.is_file() and _analysis.get("stamp") == _stamp(clip):
+            print(f"{clip.name} is being prepared again (the speech options are different).")
+            prepare(clip, target, **options)
+        else:
+            print(
+                "Note: --model, --language and --vocab were not applied, because the clip this "
+                "folder was prepared from has moved or changed. Run `reel.py prepare CLIP` "
+                "with them instead."
+            )
         return target
     if not target.is_file():
         raise UserError(f"{target} does not exist. {VIDEO_HINT}")
     work = _work_dir(target, args.work)
+    options = {"model": args.model, "language": args.language, "vocab": args.vocab}
     if (work / "analysis.json").is_file() and (work / "transcript.json").is_file():
-        saved = media.read_json(work / "analysis.json")
-        heard = media.read_json(work / "transcript.json")
-        asked = heard.get("asked", {})
-        same_clip = saved.get("stamp") == _stamp(target)
-        same_tool = saved.get("version") == ANALYSIS_VERSION
-        same_speech = (
-            (args.model is None or args.model == heard.get("model"))
-            and (args.language is None or args.language == asked.get("language"))
-            and (args.vocab is None or args.vocab == asked.get("vocab"))
-        )
-        if same_clip and same_tool and same_speech:
+        try:
+            saved = media.read_json(work / "analysis.json")
+            heard = media.read_json(work / "transcript.json")
+        except ValueError:
+            saved, heard = None, {}  # a damaged work folder is simply prepared again
+        same_clip = saved is None or saved.get("stamp") == _stamp(target)
+        same_tool = saved is not None and saved.get("version") == ANALYSIS_VERSION
+        same_speech, kept = _speech_options(args, heard)
+        if saved is not None and same_clip and same_tool and same_speech:
             return work
+        if same_clip:
+            options = kept
         why = (
-            "the clip has changed" if not same_clip
+            "its work folder was damaged" if saved is None
+            else "the clip has changed" if not same_clip
             else "this tool has changed" if not same_tool
             else "the speech options are different"
         )  # fmt: skip
         print(f"{target.name} is being prepared again ({why}).")
-    prepare(target, work, model=args.model, language=args.language, vocab=args.vocab)
+    prepare(target, work, **options)
     return work
 
 
@@ -844,6 +912,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2) if args.json else check.format_report(report))
             return 0 if report["verdict"] != "fail" else 2
     except (UserError, media.MediaError, speech.SpeechError, ValueError) as exc:
+        if os.environ.get("REEL_DEBUG"):
+            raise
         print(f"reel.py: {exc}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as exc:

@@ -431,6 +431,106 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(untouched["gain_db"], 0.0)
         self.assertIs(untouched["edit"]["loudness"], False)
 
+    def test_loudness_takes_a_sensible_target_or_false_and_nothing_else(self) -> None:
+        self.assertEqual(plan.merged_edit({"loudness": True})["loudness"], -14.0)
+        self.assertEqual(plan.merged_edit({"loudness": "-16"})["loudness"], -16.0)
+        self.assertIs(plan.merged_edit({"loudness": False})["loudness"], False)
+        self.assertLessEqual(self._plan(loudness=True)["gain_db"], 6.0)
+        for bad in ("loud", 5, -60, [1]):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                plan.merged_edit({"loudness": bad})
+
+    def test_an_opening_line_with_no_sound_of_its_own_stays_where_it_is(self) -> None:
+        # The speech model sometimes writes a stray word that runs on into a pause. Asked to
+        # open on that line, the plan used to lose the word and move nothing, without a word.
+        import numpy as np
+
+        words = [
+            fx.word("Second,", 0.4, 0.8),
+            fx.word("three", 0.8, 1.2),
+            fx.word("packages.", 1.2, 1.9),
+            fx.word("And", 1.9, 2.96),
+            *fx.timed_words("Third, I raised my prices.", 4.6)[0],
+            *fx.timed_words("You need better pricing.", 8.0)[0],
+        ]
+        end = words[-1]["end"] + 0.3
+        third_ends = next(w["end"] for w in words if w["text"] == "prices.")
+        pauses = [(0.0, 0.38), (1.915, 4.5), (third_ends + 0.05, 7.95)]
+        analysis = fx.analysis(end, pauses)
+        env = np.full(int(end * 100), -20.0, dtype=np.float32)
+        for a, b in pauses:
+            env[int(a * 100) : int(b * 100)] = -70.0
+        plain = plan.build_plan(analysis, words, {"keep_fillers": True}, env)
+        built = plan.build_plan(analysis, words, {"keep_fillers": True, "hook": 2}, env)
+        self.assertFalse(built["hook_moved"])
+        self.assertEqual(built["stats"]["words_out"], len(words))
+        self.assertEqual(self._spoken(built), self._spoken(plain))
+        self.assertTrue(any("could not be lifted out" in w for w in built["warnings"]))
+        # The same goes for a line that is nothing but a filler.
+        umm = [fx.word("Hello", 0.4, 0.8), fx.word("there.", 0.8, 1.3), fx.word("Um.", 3.0, 3.3)]
+        umm += fx.timed_words("Here is the point.", 5.0)[0]
+        built = plan.build_plan(
+            fx.analysis(7.5, [(0.0, 0.38), (1.32, 2.98), (3.32, 4.98)]), umm, {"hook": 2}
+        )
+        self.assertFalse(built["hook_moved"])
+        self.assertTrue(any("could not be lifted out" in w for w in built["warnings"]))
+
+    def test_a_title_with_nothing_the_fonts_can_draw_is_left_off(self) -> None:
+        built = self._plan(title="\U0001f389 \U0001f525")
+        self.assertIsNone(built["title"])
+        self.assertTrue(any("no title was added" in w for w in built["warnings"]))
+        self.assertIsNotNone(self._plan(title="Launch day \U0001f389")["title"])
+
+    def test_an_overlay_number_is_a_line_and_a_time_ends_in_s(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            from PIL import Image
+
+            picture = Path(tmp) / "chart.png"
+            Image.new("RGB", (64, 36), (20, 200, 60)).save(picture)
+
+            def placed(at, **more):
+                return self._plan(overlays=[{"file": str(picture), "at": at}], **more)
+
+            by_words = placed("I doubled my income the month I stopped")["overlays"][0]
+            for line in (3, "3", 3.0, "3-3"):
+                self.assertEqual(placed(line)["overlays"][0]["start"], by_words["start"], line)
+            plain = self._plan()
+            source = self.words[1]["start"] + 0.05  # just inside the second word
+            timed = placed(f"{source}s")["overlays"][0]
+            first = plain["segments"][0]
+            self.assertAlmostEqual(
+                timed["start"], first["out_start"] + source - first["start"], delta=0.05
+            )
+            for bad in (2.5, "2.5"):
+                with self.assertRaises(ValueError, msg=repr(bad)) as raised:
+                    placed(bad)
+                self.assertIn('"2.5s"', str(raised.exception))
+            missing = placed(99)
+            self.assertEqual(missing["overlays"], [])
+            self.assertTrue(any("line 99 is not in" in w for w in missing["warnings"]))
+            cut = placed(1, drop=[1])
+            self.assertEqual(cut["overlays"], [])
+
+    def test_pictures_are_recognised_by_opening_them_not_by_their_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            from PIL import Image
+
+            still = Image.new("RGB", (64, 36), (20, 200, 60))
+            tiff, gif, odd = Path(tmp) / "scan.tiff", Path(tmp) / "loop.gif", Path(tmp) / "shot"
+            still.save(tiff)
+            still.save(odd, format="PNG")  # a picture with no extension at all
+            other = Image.new("RGB", (64, 36), (200, 40, 40))
+            still.save(gif, save_all=True, append_images=[other, still], duration=80, loop=0)
+            built = self._plan(
+                overlays=[
+                    {"file": str(tiff), "at": 2},
+                    {"file": str(gif), "at": 3},
+                    {"file": str(odd), "at": 4},
+                ]
+            )
+        self.assertEqual([o["kind"] for o in built["overlays"]], ["image"] * 3)
+        self.assertEqual(sum("is animated" in w for w in built["warnings"]), 1)
+
     def test_lines_can_be_given_by_their_number_in_the_transcript(self) -> None:
         built = self._plan(hook="3", drop=[1, "4"])
         spoken = self._spoken(built)
@@ -728,6 +828,22 @@ class TestRenderCommand(unittest.TestCase):
         self.assertIn("crop=1080:1920", graph)
         self.assertEqual(cmd[-1], str(self.work / "out.mp4"))
 
+    def test_a_clip_that_has_moved_is_named_instead_of_a_bare_failure(self) -> None:
+        built = plan.build_plan(self.analysis, self.words, {})
+        with self.assertRaises(media.MediaError) as raised:
+            render.render(built, self.work, self.work / "out.mp4")
+        self.assertIn("no longer at", str(raised.exception))
+        self.assertIn("source.mp4", str(raised.exception))
+
+    def test_sound_left_as_recorded_goes_through_no_filter_at_all(self) -> None:
+        levelled = self._graph(self._build()[1])
+        self.assertIn("alimiter", levelled)
+        self.assertIn("volume=", levelled)
+        untouched = self._graph(self._build(loudness=False)[1])
+        for name in ("alimiter", "highpass", "volume="):
+            self.assertNotIn(name, untouched)
+        self.assertIn("[acat]anull[aout]", untouched)
+
     def test_a_moved_hook_is_read_through_its_own_seeked_input(self) -> None:
         built, cmd, _ = self._build(hook="I doubled my income the month I stopped")
         self.assertEqual(cmd.count("/tmp/source.mp4"), 2)
@@ -857,7 +973,8 @@ class TestCheckAndCli(unittest.TestCase):
             reel._parse_overlay("chart.png@three packages@2.5@card"),
             {"file": "chart.png", "at": "three packages", "seconds": 2.5, "mode": "card"},
         )
-        self.assertEqual(reel._parse_overlay("b.mp4@12.5")["at"], 12.5)
+        self.assertEqual(reel._parse_overlay("b.mp4@12.5s")["at"], "12.5s")
+        self.assertEqual(reel._parse_overlay("chart.png@5@3")["at"], "5")
         self.assertEqual(
             reel._parse_overlay("shot@2x.png@biggest mistake@3"),
             {"file": "shot@2x.png", "at": "biggest mistake", "seconds": 3.0},
@@ -930,6 +1047,151 @@ class TestCheckAndCli(unittest.TestCase):
                 reel._load_work(work)
             with self.assertRaises(reel.UserError):
                 reel._load_work(Path(tmp) / "nothing-here")
+
+    def test_no_loudness_flag_reaches_the_plan_as_false(self) -> None:
+        args = reel._parser().parse_args(["render", "clip.mp4", "--no-loudness"])
+        edit = reel._edit_from_args(args)
+        self.assertIs(edit["loudness"], False)
+        self.assertIs(plan.merged_edit(edit)["loudness"], False)
+        plain = reel._edit_from_args(reel._parser().parse_args(["render", "clip.mp4"]))
+        self.assertNotIn("loudness", plain)
+
+    def test_an_overlay_file_with_an_at_sign_wins_when_it_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shot = Path(tmp) / "shot@2x.png"
+            shot.write_bytes(b"x")
+            self.assertEqual(
+                reel._parse_overlay(f"{shot}@12.5s"), {"file": str(shot), "at": "12.5s"}
+            )
+            self.assertEqual(
+                reel._parse_overlay(f"{shot}@5@3@card"),
+                {"file": str(shot), "at": "5", "seconds": 3.0, "mode": "card"},
+            )
+            self.assertEqual(
+                reel._parse_overlay(f"{shot}@three packages@card@2"),
+                {"file": str(shot), "at": "three packages", "seconds": 2.0, "mode": "card"},
+            )
+            with self.assertRaises(reel.UserError):
+                reel._parse_overlay(f"{shot}@")
+
+    def test_a_bad_choices_file_gets_a_plain_message_not_a_traceback(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = self._work(tmp)
+            choices = Path(tmp) / "choices.json"
+            for body in ('["a list"]', '"just text"', "null", "{broken", '{"overlays": 3}',
+                         '{"drop": {"a": 1}}', '{"pause": "long"}', '{"nonsense": 1}'):  # fmt: skip
+                choices.write_text(body, encoding="utf-8")
+                said = io.StringIO()
+                with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                    code = reel.main(["render", str(work), "--edit", str(choices)])
+                self.assertEqual(code, 1, body)
+                self.assertTrue(said.getvalue().startswith("reel.py: "), said.getvalue())
+                self.assertNotIn("Traceback", said.getvalue())
+            choices.write_bytes(b"\xff\xfe\x00binary")
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said):
+                self.assertEqual(reel.main(["render", str(work), "--edit", str(choices)]), 1)
+            self.assertIn("choices.json", said.getvalue())
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said):
+                gone = str(Path(tmp) / "gone.json")
+                self.assertEqual(reel.main(["render", str(work), "--edit", gone]), 1)
+            self.assertIn("gone.json", said.getvalue())
+
+    def test_a_damaged_work_folder_names_the_file_and_debug_shows_the_error(self) -> None:
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = self._work(tmp)
+            (work / "transcript.json").write_text('{"words": [', encoding="utf-8")
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said):
+                self.assertEqual(reel.main(["transcript", str(work)]), 1)
+            self.assertIn("transcript.json", said.getvalue())
+            self.assertIn("prepare", said.getvalue())
+            with mock.patch.dict(os.environ, {"REEL_DEBUG": "1"}):
+                with self.assertRaises(reel.UserError), contextlib.redirect_stderr(io.StringIO()):
+                    reel.main(["transcript", str(work)])
+
+    def test_speech_options_with_a_work_folder_are_applied_or_declined_aloud(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = self._work(tmp)
+            clip = Path(tmp) / "talk.mp4"
+            clip.write_bytes(b"not really a video")
+            saved = media.read_json(work / "analysis.json")
+            saved["probe"]["path"] = str(clip)
+            saved["stamp"] = reel._stamp(clip)
+            media.write_json(work / "analysis.json", saved)
+            heard = media.read_json(work / "transcript.json")
+            heard["asked"] = {"language": "de", "vocab": None}
+            media.write_json(work / "transcript.json", heard)
+
+            def resolve(*extra):
+                args = reel._parser().parse_args(["render", str(work), *extra])
+                said = io.StringIO()
+                with mock.patch.object(reel, "prepare") as prepared:
+                    with contextlib.redirect_stdout(said):
+                        self.assertEqual(reel._resolve_target(args), work.resolve())
+                return prepared, said.getvalue()
+
+            prepared, _ = resolve()
+            prepared.assert_not_called()
+            prepared, _ = resolve("--language", "de")
+            prepared.assert_not_called()
+            prepared, said = resolve("--vocab", "Acme")
+            prepared.assert_called_once_with(
+                clip.resolve(), work.resolve(), model="small", language="de", vocab="Acme"
+            )
+            self.assertIn("prepared again", said)
+            clip.unlink()
+            prepared, said = resolve("--vocab", "Acme")
+            prepared.assert_not_called()
+            self.assertIn("were not applied", said)
+
+    def test_caption_timing_takes_its_largest_gap_from_longer_words(self) -> None:
+        from unittest import mock
+
+        cues = [
+            {
+                "words": [
+                    {"text": "I", "start": 1.0},
+                    {"text": "doubled", "start": 1.2},
+                    {"text": "income.", "start": 2.0},
+                ]
+            }
+        ]
+        heard = [
+            fx.word("I", 1.9, 1.95),
+            fx.word("doubled", 1.25, 1.6),
+            fx.word("income", 2.1, 2.5),
+        ]
+        heard.sort(key=lambda w: w["start"])
+        with (
+            mock.patch.object(media, "extract_wav", return_value="x.wav"),
+            mock.patch.object(media, "read_wav", return_value=([0.0], 16000)),
+            mock.patch.object(speech, "transcribe", return_value={"words": heard}),
+        ):
+            sync = check.caption_sync("out.mp4", {"cues": cues}, model_name="small")
+        self.assertEqual((sync["matched"], sync["words"]), (2, 3))
+        self.assertEqual((sync["largest"], sync["largest_word"]), (0.1, "income."))
+        short = [fx.word("I", 1.9, 1.95)]
+        with (
+            mock.patch.object(media, "extract_wav", return_value="x.wav"),
+            mock.patch.object(media, "read_wav", return_value=([0.0], 16000)),
+            mock.patch.object(speech, "transcribe", return_value={"words": short}),
+        ):
+            sync = check.caption_sync("out.mp4", {"cues": cues}, model_name="small")
+        self.assertEqual((sync["largest"], sync["largest_word"]), (0.9, "I"))
 
     def test_cli_reports_a_missing_clip_without_a_traceback(self) -> None:
         self.assertEqual(reel.main(["prepare", "/nowhere/clip.mp4"]), 1)

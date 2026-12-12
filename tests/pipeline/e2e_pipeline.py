@@ -173,13 +173,61 @@ class TestSyntheticPipeline(unittest.TestCase):
         _report, plan, out = self._render(
             "quiet",
             "overlay.mp4",
-            {"overlays": [{"file": str(picture), "at": 1.5, "seconds": 1.2}]},
+            {"overlays": [{"file": str(picture), "at": "1.5s", "seconds": 1.2}]},
         )
         shown = plan["overlays"][0]
         during = media.grab_frame(out, (shown["start"] + shown["end"]) / 2).getpixel((540, 400))
         after = media.grab_frame(out, shown["end"] + 0.6).getpixel((540, 400))
         self.assertGreater(during[1], during[0] + 100, during)
         self.assertLess(abs(after[1] - after[0]), 80, after)
+
+    def test_a_clip_used_as_an_overlay_is_not_shown_for_longer_than_it_runs(self) -> None:
+        short = self.root / "one-second.mp4"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+             "color=c=0x14c83c:s=640x360:r=30:d=1", "-pix_fmt", "yuv420p", str(short)],
+            check=True,
+        )  # fmt: skip
+        _report, plan, out = self._render(
+            "quiet",
+            "overlay-clip.mp4",
+            {"overlays": [{"file": str(short), "at": "1.5s", "seconds": 4}]},
+        )
+        shown = plan["overlays"][0]
+        self.assertEqual(shown["kind"], "video")
+        self.assertLessEqual(shown["end"] - shown["start"], 1.05)
+        after = media.grab_frame(out, shown["end"] + 0.5).getpixel((540, 400))
+        self.assertLess(abs(after[1] - after[0]), 80, after)
+
+    def test_a_recording_with_pixels_that_are_not_square_keeps_its_shape(self) -> None:
+        # 960x720 stored, shown at 1280x720. Stretched or not, the speaker's head is the
+        # tell: it is drawn round, so it must still be round in the finished frame.
+        squeezed = self.root / "squeezed.mp4"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.clips["quiet"]),
+             "-t", "5", "-vf", "scale=960:720,setsar=4/3", "-c:v", "libx264", "-preset",
+             "ultrafast", "-c:a", "copy", str(squeezed)],
+            check=True,
+        )  # fmt: skip
+        self.assertEqual(media.probe(squeezed)["width"], 1280)
+        self.assertEqual(media.grab_frame(squeezed, 1.0).size, (1280, 720))
+        work = self.root / "work" / "squeezed"
+        reel.prepare(
+            squeezed, work, model="small", language=None, vocab=None, transcript=False, quiet=True
+        )
+        out = self.root / "squeezed-out.mp4"
+        report = reel.render_one(work, {}, out, pop=True)
+        self.assertEqual(_line(report, "Format")["level"], check.PASS, _line(report, "Format"))
+        self.assertEqual(_line(report, "Speaker")["level"], check.PASS, _line(report, "Speaker"))
+
+        def head_shape(image) -> float:
+            found = faces.detect(image)
+            self.assertTrue(found, "no face found")
+            return (found[0]["x2"] - found[0]["x1"]) / (found[0]["y2"] - found[0]["y1"])
+
+        as_drawn = head_shape(media.grab_frame(self.clips["quiet"], 1.0))
+        finished = head_shape(media.grab_frame(out, 1.0).resize((540, 960)))
+        self.assertAlmostEqual(finished / as_drawn, 1.0, delta=0.12)
 
     def _prepared(self, name: str, **clip) -> Path:
         clip.setdefault("audio_wav", self.root / "quiet.wav")
@@ -266,6 +314,8 @@ class TestSyntheticPipeline(unittest.TestCase):
         short_wav = self.root / "short.wav"
         _write_wav(short_wav, fx.speech_like(PARTS[:4]))  # 6.5 seconds of sound
         shorter = self._prepared("shortsound", audio_wav=short_wav, seconds=10.0, whole_audio=True)
+        notes = media.read_json(shorter / "analysis.json")["warnings"]
+        self.assertTrue(any("before the picture" in n for n in notes), notes)
         for work in (longer, shorter):
             out = self.root / f"{work.name}-out.mp4"
             report = reel.render_one(work, {}, out, pop=True)
@@ -284,7 +334,8 @@ class TestSyntheticPipeline(unittest.TestCase):
         reel.render_one(work, {}, levelled, pop=True)
         report = reel.render_one(work, {"loudness": False}, untouched, pop=True)
         self.assertAlmostEqual(media.measure_loudness(levelled)["lufs"], -14.0, delta=1.6)
-        self.assertAlmostEqual(media.measure_loudness(untouched)["lufs"], source, delta=1.5)
+        kept = media.measure_loudness(untouched)
+        self.assertAlmostEqual(kept["lufs"], source, delta=1.0)
         self.assertEqual(_line(report, "Loudness")["level"], check.INFO)
 
     def test_check_does_not_say_ok_for_what_it_could_not_see(self) -> None:

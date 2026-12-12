@@ -15,7 +15,7 @@ One of these is enough:
 
 - **A topic.** "Why I stopped billing by the hour." You write openings to record.
 - **A draft script.** You sharpen its first line, often by promoting a line from later in the script.
-- **A transcript.** The best opening is usually already in the recording, somewhere after the first thirty seconds. You find it, so an editor can move it to the front with no re-recording.
+- **A transcript.** A stronger opening is often already in the recording, further in than where the speaker started. You find it, so an editor can move it to the front with no re-recording.
 
 Three things make the result better. Use them when given. When they are missing, infer them, say what you assumed in one line, and carry on. Do not open with a list of questions.
 

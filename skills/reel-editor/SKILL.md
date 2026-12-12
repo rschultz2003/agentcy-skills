@@ -33,7 +33,7 @@ The script cuts, frames and renders. You are the editor: you read what was said 
 python3 <SKILL_DIR>/scripts/reel.py doctor --fix
 ```
 
-This checks ffmpeg and the Python packages, downloads the speech model once (about 460 MB), and runs a short test edit. If a line says FAIL, give the user the install command printed on that line, then run it again. Skip this step once it has printed `Ready.`
+This checks ffmpeg and the Python packages, downloads the speech model once (about 460 MB), and runs a short test edit. If a line says FAIL, give the user the install command that `doctor` prints, then run it again. Skip this step once it has printed `Ready.`
 
 ### 2. Read the clip
 
@@ -49,7 +49,7 @@ Read the whole transcript, then decide:
 
 1. **Spelling.** Captions are burned in, so fix names and terms the speech model got wrong: `reel.py fix WORK --replace "post grass=>Postgres"`. `WORK` is the folder `prepare` printed.
 2. **What to drop.** Earlier takes of a line the speaker says again, false starts, warm-up ("hey everyone, welcome back"), and tangents that do not serve the point. When unsure, keep it.
-3. **The opening line.** Find the one line most likely to make a stranger stop: a result, a number, a strong claim, a question. If it is not already first, pass it as `--hook` and it moves to the front. It must be a whole line. Give part of one and the whole sentence moves, with a note saying so. Read the new order through once: the second line must still make sense after it.
+3. **The opening line.** Find the line a stranger would least want to scroll past: a result, a number, a strong claim, a question. If it is not already first, pass it as `--hook` and it moves to the front. It must be a whole line. Give part of one and the whole sentence moves, with a note saying so. Read the new order through once: the second line must still make sense after it.
 4. **The title.** Three to seven words on screen from the first frame that say what the viewer gets. Do not repeat the opening line word for word. If the `hook-writer` skill is installed, use it for the title and for opening-line options.
 5. **The look.** `clean` (default: white text, dark outline), `punch` (large capitals, each word lights up as it is said), or `boxed` (calm, dark text on a white box). Match the speaker's tone, or use what the user asks for.
 6. **Pictures and clips.** If the user supplied screenshots, photos or b-roll, attach each to the phrase it illustrates. If they supplied none, do not invent any. Mention once, after delivery, that two or three would give the viewer something else to look at.
@@ -69,7 +69,7 @@ python3 <SKILL_DIR>/scripts/reel.py render CLIP \
   --overlay "chart.png@three packages instead of one quote"
 ```
 
-A line is named by its number in the printed transcript (`--hook 4`, `--drop 1`, `--drop 6-8`) or by its words (`--drop "so, hey everyone, welcome back"`). Numbers are exact, so prefer them for whole lines. Words are for part of a line, and for `--overlay` and `--zoom`: copy them from the transcript. A misheard word in a long phrase is tolerated, but a short phrase must match exactly. Numbers refer to the transcript as last printed, so print it again after a `fix`.
+A line is named by its number in the printed transcript (`--hook 4`, `--drop 1`, `--drop 6-8`) or by its words (`--drop "so, hey everyone, welcome back"`). Numbers are exact, so prefer them for whole lines. Words are for part of a line, which is what `--overlay` and `--zoom` usually want: copy them from the transcript. A misheard word in a long phrase is tolerated, but a short phrase must match exactly. A number means a line everywhere, so `--overlay "chart.png@5"` shows the picture during line 5. Numbers refer to the transcript as last printed, so print it again after a `fix`.
 
 The video is saved as `CLIP-reel.mp4` in the current folder unless `--out` is given. Rendering takes roughly half the clip's length, and running `render` again with different choices does not transcribe again.
 
@@ -81,7 +81,7 @@ Most used options (all of them are in `references/options.md`):
 | `--hook LINE` | Move a spoken line to the very start (a number or its words) |
 | `--drop LINE` | Cut a line, a range of lines, or a phrase (repeat for more) |
 | `--style clean\|punch\|boxed` | Caption and title look |
-| `--overlay "FILE@PHRASE"` | Show a picture or clip, full frame, while a phrase is spoken |
+| `--overlay "FILE@PHRASE"` | Show a picture or clip, full frame, while a phrase (or a numbered line) is spoken |
 | `--zoom PHRASE` | Punch in on the speaker while a phrase is spoken |
 | `--variant "HOOK :: TITLE"` | Also render another version with a different opening and title |
 | `--framing fit` | Keep the whole wide picture instead of cropping to the speaker |

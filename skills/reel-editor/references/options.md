@@ -39,7 +39,7 @@ Pauses and fillers are cut from the moved opening line the same as from everythi
 | `--no-captions` | off | Leave captions out |
 | `--no-motion` | off | Captions appear without the small pop-in |
 | `--font FILE` | bundled | A .ttf or .otf to use for titles and captions |
-| `--overlay "FILE@PHRASE[@SECONDS][@card]"` | none | A picture or clip shown full frame while a phrase is spoken. `@card` floats it over the speaker instead. A number instead of a phrase means seconds into the source clip |
+| `--overlay "FILE@PHRASE[@SECONDS][@card]"` | none | A picture or clip shown full frame while a phrase is spoken. In place of the phrase, a number is a line of the transcript (`chart.png@5`, `chart.png@5-6`) and a number ending in `s` is a time in the source clip (`chart.png@12.5s`), for clips with no speech. `@SECONDS` is how long it stays. `@card` floats it over the speaker instead |
 | `--zoom PHRASE` | none | Punch in on the speaker while a phrase is spoken |
 | `--punch-cuts` | off | Alternate a slight zoom on every cut |
 | `--framing auto\|crop\|fit` | auto | `crop` fills the frame around the speaker. `fit` keeps the whole picture over a blurred copy of itself |
@@ -53,12 +53,12 @@ Pauses and fillers are cut from the moved opening line the same as from everythi
 | `--work FOLDER` | `./reel-work/CLIP` | Where working files go |
 | `--edit FILE.json` | none | Read choices from a file instead of flags. See below |
 | `--listen` | off | After rendering, transcribe the result and measure how far each caption is from the moment its word is heard. It uses the same speech model, so it measures timing, not spelling. The largest gap is taken over words of four letters or more, because short words are timed too loosely to judge by |
-| `--no-loudness` | off | Leave the volume as recorded instead of levelling to -14 LUFS |
+| `--no-loudness` | off | Leave the sound exactly as recorded: no levelling to -14 LUFS, no rumble filter and no limiter. For sound that was already mixed |
 | `--language CODE` | detected | Language of the speech, such as `en` |
 | `--vocab "WORDS"` | none | Names and terms the speaker uses, to help spell them right the first time |
 | `--model NAME` | small | Speech model size. `medium` is slower and more accurate |
 
-**Choices in a file.** `--edit` takes a JSON file with the same names as the flags. Flags given as well are added on top.
+**Choices in a file.** `--edit` takes a JSON file with the same names as the flags. Flags given as well are added on top. An overlay's `at` follows the same rule as the flag: words, a line number, or a time such as `"12.5s"`. `loudness` is a target such as `-16`, or `false` to leave the sound as recorded.
 
 ```json
 {
@@ -119,5 +119,8 @@ The source clip is only ever read.
 | The wrong person is framed | Two people are in shot. Use `--framing fit` |
 | HDR clip looks washed out | This ffmpeg build cannot convert HDR. Install a full build, or record in standard colour |
 | Sync line fails with `--listen` | Play the video once. If captions are late or early, report it with the clip's details |
-| Speech options seem ignored | `--model`, `--language` and `--vocab` given to `render` prepare the clip again when they differ from last time. Corrections made with `fix` are kept where they still apply |
+| Speech options seem ignored | `--model`, `--language` and `--vocab` given to `render` prepare the clip again when they differ from last time, and an option you leave out keeps its earlier value. Corrections made with `fix` are kept where they still apply. Given a work folder whose clip has since moved, `render` says the options were not applied: run `prepare` on the clip instead |
+| "could not be lifted out on its own" | The `--hook` line has no sound of its own, usually a stray word the speech model wrote inside a pause. Choose a longer line |
+| "write a time as ..." | In `--overlay`, a plain number is a line. Add `s` for a time: `chart.png@12.5s` |
+| "The title has no letters the fonts can draw" | The title was only emoji or symbols, so none was added. Use words |
 | `python3` is not found on Windows | Use `python` or `py` in its place |

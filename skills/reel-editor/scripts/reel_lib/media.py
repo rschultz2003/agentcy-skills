@@ -332,4 +332,11 @@ def write_json(path: str | Path, payload: Any) -> Path:
 
 
 def read_json(path: str | Path) -> Any:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"{path} is not valid JSON ({exc.msg}, line {exc.lineno}), so it could not be read."
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path} is not a text file, so it could not be read.") from exc

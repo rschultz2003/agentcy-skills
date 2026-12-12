@@ -69,7 +69,7 @@ Attach each one to the phrase it shows:
 --overlay "receipt.png@every single quarter@4@card"
 ```
 
-After the file and the phrase come two optional parts, in either order: seconds on screen, and `card`. Without them the picture takes the whole frame for as long as the phrase takes, with a minimum of two and a half seconds: a tall one edge to edge, a wide one whole over a blurred copy of itself. With `card` it floats over the speaker with rounded corners instead, which suits a small screenshot the speaker is pointing at. Captions stay on top of every overlay. A clip is never shown for longer than it runs.
+In place of the phrase, a line number works too (`chart.png@5` shows it during line 5), and a clip with no speech takes a time in the source instead (`chart.png@12.5s`). After the file and the phrase come two optional parts, in either order: seconds on screen, and `card`. Without them the picture takes the whole frame for as long as the phrase takes, with a minimum of two and a half seconds: a tall one edge to edge, a wide one whole over a blurred copy of itself. With `card` it floats over the speaker with rounded corners instead, which suits a small screenshot the speaker is pointing at. Captions stay on top of every overlay. A clip is never shown for longer than it runs.
 
 Two or three overlays in a one-minute video is plenty. Do not cover the opening line: let the viewer see the speaker first.
 

@@ -214,12 +214,19 @@ def main() -> int:
         )
         looks.save(DOCS / "styles.png")
 
-        # 3. a short moving sample
+        # 3. a short moving sample, with the same disclosure under it
+        strip = Image.new("RGB", (300, 46), BACKDROP)
+        pen = ImageDraw.Draw(strip)
+        _label(pen, (150, 8), "Generated demo: a drawn presenter", 12, MUTED, "ma")
+        _label(pen, (150, 25), "and a scripted transcript.", 12, MUTED, "ma")
+        strip.save(root / "strip.png")
         subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-t", "9",
-             "-i", str(outs["punch"]),
-             "-vf", "fps=12,scale=300:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];"
-             "[b][p]paletteuse=dither=bayer:bayer_scale=4", str(DOCS / "demo.gif")],
+             "-i", str(outs["punch"]), "-i", str(root / "strip.png"),
+             "-filter_complex",
+             "[0:v]fps=12,scale=300:534:flags=lanczos[v];[v][1:v]vstack,split[a][b];"
+             "[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+             str(DOCS / "demo.gif")],
             check=True,
         )  # fmt: skip
     for name in ("before-after.png", "styles.png", "demo.gif"):

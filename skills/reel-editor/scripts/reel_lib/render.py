@@ -461,10 +461,14 @@ def build(
 
     graph.append(f"{current}format=yuv420p[vout]")
     if has_audio:
-        gain = float(plan.get("gain_db", 0.0))
-        graph.append(
-            f"[acat]highpass=f=70,volume={gain:.2f}dB,alimiter=limit=0.891:attack=5:release=60:level=0[aout]"
-        )
+        if plan.get("edit", {}).get("loudness") is False:
+            graph.append("[acat]anull[aout]")  # asked to leave the sound exactly as recorded
+        else:
+            gain = float(plan.get("gain_db", 0.0))
+            graph.append(
+                f"[acat]highpass=f=70,volume={gain:.2f}dB,"
+                "alimiter=limit=0.891:attack=5:release=60:level=0[aout]"
+            )
     cmd += _graph_args(";\n".join(graph), layer_dir / "graph.txt") + ["-map", "[vout]"]
     if has_audio:
         cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
@@ -484,6 +488,11 @@ def render(
     out_path = out_path.expanduser().resolve()
     if out_path == source:
         raise media.MediaError("The output path is the source file. Choose a different name.")
+    if not source.is_file():
+        raise media.MediaError(
+            f"The clip this work folder was prepared from is no longer at {source}. Put it "
+            "back, or run `reel.py prepare` on the clip where it is now."
+        )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd, manifest = build(plan, work_dir, out_path, pop=pop)
     folder = render_dir(work_dir, out_path)
