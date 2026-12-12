@@ -6,6 +6,7 @@ and caption timings out. Nothing downstream stores a second copy that could drif
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -27,24 +28,67 @@ DEFAULTS: dict[str, Any] = {
     "overlays": [],
     "zooms": [],
     "punch_cuts": False,
-    "loudness": -14.0,
+    "loudness": -14.0,  # False leaves the volume as recorded
     "font": None,
 }
 LEAD_PAD = 0.08
 TAIL_PAD = 0.35
-IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
+
+
+LOUDNESS_HELP = (
+    "`loudness` is a target between -30 and -8 LUFS, such as -14. Use false (--no-loudness) "
+    "to leave the sound as recorded."
+)
+_TIME = re.compile(r"\s*(\d+(?:\.\d+)?)\s*s\s*", re.IGNORECASE)  # "12.5s"
+_DECIMAL = re.compile(r"\s*\d+\.\d+\s*")
+_LINES = re.compile(r"\s*(\d+)\s*(?:-\s*(\d+))?\s*")  # "4" or "4-6"
 
 
 def merged_edit(edit: dict[str, Any] | None) -> dict[str, Any]:
-    out = dict(DEFAULTS)
-    unknown = sorted(set(edit or {}) - set(DEFAULTS))
+    """The editor's choices over the defaults, with their shapes checked."""
+    if edit is not None and not isinstance(edit, dict):
+        raise ValueError('Edit choices must be a set of named options, such as {"title": "..."}.')
+    given = dict(edit or {})
+    unknown = sorted(set(given) - set(DEFAULTS))
     if unknown:
         raise ValueError(f"Unknown edit option(s): {', '.join(unknown)}")
-    out.update({k: v for k, v in (edit or {}).items() if v is not None})
+    out = dict(DEFAULTS)
+    out.update({k: v for k, v in given.items() if v is not None})
+    for key in ("drop", "zooms"):  # one line given as plain text means a list of one
+        if isinstance(out[key], (str, int)):
+            out[key] = [out[key]]
+        if not isinstance(out[key], list):
+            raise ValueError(f"`{key}` must be a list of lines.")
+    if not isinstance(out["overlays"], list) or not all(
+        isinstance(o, dict) for o in out["overlays"]
+    ):
+        raise ValueError(
+            '`overlays` must be a list like [{"file": "chart.png", "at": "spoken phrase"}].'
+        )
     if out["style"] not in draw.STYLES:
         raise ValueError(f"Unknown style '{out['style']}'. Choose from: {', '.join(draw.STYLES)}")
-    if not 0.05 <= float(out["pause"]) <= float(out["max_pause"]):
-        raise ValueError("`pause` must be between 0.05 and `max_pause`.")
+    if out["font"] and not Path(str(out["font"])).expanduser().is_file():
+        raise ValueError(f"Font file not found: {out['font']}")
+    try:
+        out["max_pause"], out["pause"] = float(out["max_pause"]), float(out["pause"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("`max_pause` and `pause` must be numbers of seconds.") from exc
+    if given.get("pause") is None:  # only max_pause was set: keep the shortened pause below it
+        out["pause"] = min(out["pause"], round(0.6 * out["max_pause"], 3))
+    if not 0.05 <= out["pause"] <= out["max_pause"]:
+        raise ValueError(
+            "Pauses are shortened to `pause` (--pause), which must be at least 0.05 seconds and "
+            "no longer than `max_pause` (--max-pause)."
+        )
+    if out["loudness"] is True:  # "yes, level it" means the usual target
+        out["loudness"] = DEFAULTS["loudness"]
+    if out["loudness"] is not False:
+        try:
+            out["loudness"] = float(out["loudness"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(LOUDNESS_HELP) from exc
+        if not -30.0 <= out["loudness"] <= -8.0:
+            raise ValueError(LOUDNESS_HELP)
     return out
 
 
@@ -109,8 +153,32 @@ def _union(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return out
 
 
-def _overlay_kind(path: Path) -> str:
-    return "image" if path.suffix.lower() in IMAGE_EXTS else "video"
+def _overlay_kind(path: Path) -> tuple[str | None, float | None, bool]:
+    """What an overlay file is: ("image" | "video" | None, clip length, animated picture)."""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            img.load()
+            return "image", None, bool(getattr(img, "is_animated", False))
+    except Exception:  # not a picture Pillow can read: see whether it is a video
+        pass
+    try:
+        return "video", float(media.probe(path)["duration"]), False
+    except (media.MediaError, ValueError, KeyError):
+        return None, None, False
+
+
+def _sentence_range(sents: list[dict[str, Any]], text: Any) -> tuple[int, int] | None:
+    """Word indices for a line given by its number in the printed transcript ("4" or "4-6")."""
+    match = _LINES.fullmatch(str(text))
+    if not match:
+        return None
+    first, last = int(match.group(1)), int(match.group(2) or match.group(1))
+    by_number = {int(s["n"]): s for s in sents}
+    if first not in by_number or last not in by_number or last < first:
+        return None
+    return int(by_number[first]["first"]), int(by_number[last]["last"])
 
 
 def build_plan(
@@ -118,32 +186,59 @@ def build_plan(
     words: list[dict[str, Any]],
     edit: dict[str, Any] | None = None,
     env: Any = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
-    """Build the edit plan. `env` is the audio envelope (optional, improves cut placement)."""
+    """Build the edit plan.
+
+    `env` is the audio envelope (optional, improves cut placement). `language` is the
+    transcript's language: fillers are only removed from English, because "um" and "er"
+    are real words elsewhere.
+    """
     opts = merged_edit(edit)
     probe = analysis["probe"]
     duration = float(probe["duration"])
     fps = media.output_fps(float(probe["fps"]))
     pauses = [tuple(p) for p in analysis.get("pauses", [])]
+    sents = wordlib.sentences(words)  # numbered as `reel.py prepare` prints them
     words = audio.settle_words(words, pauses, duration)
     warnings: list[str] = list(analysis.get("warnings", []))
     pad_before = min(0.12, float(opts["pause"]) * 0.48)
     pad_after = float(opts["pause"]) - pad_before
     line = _Timeline(words, pauses, env, duration, pad_after, pad_before)
     count = len(words)
+    english = str(language or "en").lower().startswith("en")
+
+    def locate(text: Any, after: int = 0) -> tuple[int, int] | None:
+        """A line by its number in the transcript, by a whole sentence, or by its words."""
+        numbered = _sentence_range(sents, text)
+        if numbered is not None or str(text).strip().isdigit():
+            return numbered
+        wanted = wordlib.tokens(str(text))
+        for sent in sents:
+            said = [
+                t
+                for w in words[sent["first"] : sent["last"] + 1]
+                for t in wordlib.tokens(w["text"])
+            ]
+            if wanted and said == wanted and sent["first"] >= after:
+                return int(sent["first"]), int(sent["last"])
+        return wordlib.find_span(words, str(text), after=after) or wordlib.find_span(
+            words, str(text)
+        )
+
+    def quote(span: tuple[int, int]) -> str:
+        return " ".join(str(w["text"]) for w in words[span[0] : span[1] + 1])
 
     # 1. Decide what each word is: kept, a filler, dropped by request, or the moved hook.
     state = ["keep"] * count
-    if not opts["keep_fillers"]:
+    if english and not opts["keep_fillers"]:
         for i, word in enumerate(words):
             if wordlib.is_filler(str(word["text"])):
                 state[i] = "filler"
     search_from = 0
-    dropped_lines = 0
+    dropped: set[tuple[int, int]] = set()
     for phrase in opts["drop"] or []:
-        span = wordlib.find_span(words, str(phrase), after=search_from) or wordlib.find_span(
-            words, str(phrase)
-        )
+        span = locate(phrase, search_from)
         if span is None:
             warnings.append(
                 f'Could not find "{phrase}" in the recording, so nothing was dropped for it.'
@@ -152,24 +247,36 @@ def build_plan(
         for i in range(span[0], span[1] + 1):
             state[i] = "drop"
         search_from = span[1] + 1
-        dropped_lines += 1
+        dropped.add(span)
 
     hook_span: tuple[int, int] | None = None
     if opts["hook"]:
-        span = wordlib.find_span(words, str(opts["hook"]))
+        span = locate(opts["hook"])
         if span is None:
             warnings.append(
-                f'The hook "{opts["hook"]}" is not said in this recording, so no line was moved. '
-                "Record it, or choose a line from the transcript."
+                f'The opening line "{opts["hook"]}" is not said in this recording, so no line '
+                "was moved. Record it, or choose a line from the transcript."
             )
-        elif any(state[i] == "drop" for i in range(span[0], span[1] + 1)):
-            warnings.append("The hook overlaps a dropped line, so it was left where it is.")
-        elif any(state[i] == "keep" for i in range(0, span[0])):
-            hook_span = span
-            for i in range(span[0], span[1] + 1):
-                state[i] = "hook"
+        else:
+            # A moved line has to be a whole sentence, or the part left behind is nonsense.
+            first = next(s for s in sents if s["first"] <= span[0] <= s["last"])
+            last = next(s for s in sents if s["first"] <= span[1] <= s["last"])
+            whole = (int(first["first"]), int(last["last"]))
+            if whole != span:
+                warnings.append(
+                    f'The opening line was widened to the whole sentence: "{quote(whole)}"'
+                )
+                span = whole
+            if any(state[i] == "drop" for i in range(span[0], span[1] + 1)):
+                warnings.append("The opening line is also being dropped, so nothing was moved.")
+            elif any(state[i] == "keep" for i in range(0, span[0])):
+                hook_span = span
+                for i in range(span[0], span[1] + 1):
+                    if state[i] == "keep":
+                        state[i] = "hook"
 
-    # 2. Cuts: long pauses first, then every run of words that is leaving its place.
+    # 2. Cuts: long pauses first, then every run of words that is being removed. A moved
+    #    line is tightened by the same cuts as everything else before it is lifted out.
     cuts: list[tuple[float, float]] = []
     fillers_removed = 0
     for a, b in pauses:
@@ -183,10 +290,9 @@ def build_plan(
             cuts.append((a + pad_after, b - pad_before))
     pause_seconds = sum(b - a for a, b in _union(cuts))
 
-    hook_range: tuple[float, float] | None = None
     i = 0
     while i < count:
-        if state[i] == "keep":
+        if state[i] in ("keep", "hook"):
             i += 1
             continue
         kind, j = state[i], i
@@ -198,11 +304,9 @@ def build_plan(
             cuts.append((left, right))
             if kind == "filler":
                 fillers_removed += j - i + 1
-        if kind == "hook":
-            hook_range = (line.start_of(i), line.end_of(j))
         i = j + 1
 
-    # 3. Keep everything that is not cut. Slivers with no word in them are discarded.
+    # 3. Keep everything that is not cut, then lift the opening line's pieces to the front.
     keeps: list[tuple[float, float]] = []
     cursor = 0.0
     for a, b in _union(cuts):
@@ -211,16 +315,50 @@ def build_plan(
         cursor = max(cursor, b)
     if cursor < duration:
         keeps.append((cursor, duration))
-    kept_mids = [_mid(w) for w, s in zip(words, state) if s == "keep"]
-    segments: list[dict[str, Any]] = []
-    if hook_range and hook_range[1] - hook_range[0] > 0.1:
-        segments.append({"start": hook_range[0], "end": hook_range[1], "hook": True})
-    for a, b in keeps:
-        has_word = any(a <= m <= b for m in kept_mids)
-        if b - a >= 0.12 or has_word:
-            if count and not has_word and b - a < 0.6:
-                continue  # leftover sliver of silence between two cuts
-            segments.append({"start": a, "end": b, "hook": False})
+    hook_range: tuple[float, float] | None = None
+    if hook_span is not None:
+        moved = [i for i in range(hook_span[0], hook_span[1] + 1) if state[i] == "hook"]
+        if moved:
+            hook_range = (line.start_of(moved[0]), line.end_of(moved[-1]))
+    kept_mids = [_mid(w) for w, st in zip(words, state) if st in ("keep", "hook")]
+
+    def pieces_of(lifted: tuple[float, float] | None):
+        front: list[dict[str, Any]] = []
+        body: list[dict[str, Any]] = []
+        for a, b in keeps:
+            pieces = [(a, b, False)]
+            if lifted and min(b, lifted[1]) - max(a, lifted[0]) > 0:
+                pieces = [
+                    (a, min(b, lifted[0]), False),
+                    (max(a, lifted[0]), min(b, lifted[1]), True),
+                    (max(a, lifted[1]), b, False),
+                ]
+            for start, end, is_hook in pieces:
+                if end - start <= 0:
+                    continue
+                has_word = any(start <= m <= end for m in kept_mids)
+                if count and not has_word and end - start < 0.6:
+                    continue  # a sliver of silence left between two cuts
+                if end - start >= 0.12 or has_word:
+                    (front if is_hook else body).append(
+                        {"start": start, "end": end, "hook": is_hook}
+                    )
+        return front, body
+
+    front, body = pieces_of(hook_range)
+    if hook_span is not None and not front:
+        # The line has no sound of its own to lift: every word of it is a filler, or the
+        # speech model placed it inside a pause. Leave it where it is rather than lose it.
+        warnings.append(
+            f'The opening line "{quote(hook_span)}" could not be lifted out on its own, so '
+            "the order was left as recorded. Choose a longer line."
+        )
+        for i in range(hook_span[0], hook_span[1] + 1):
+            if state[i] == "hook":
+                state[i] = "keep"
+        hook_span = None
+        front, body = pieces_of(None)
+    segments = front + body
     if not segments:
         segments = [{"start": 0.0, "end": duration, "hook": False}]
         warnings.append("Nothing was left after the cuts, so the clip was kept whole.")
@@ -231,7 +369,7 @@ def build_plan(
         start = media.snap(seg["start"], fps)
         end = min(last_frame, max(media.snap(seg["end"], fps), start + 2.0 / fps))
         prev = snapped[-1] if snapped else None
-        if prev and not prev["hook"] and not seg["hook"] and start <= prev["end"]:
+        if prev and prev["hook"] == seg["hook"] and prev["start"] <= start <= prev["end"]:
             prev["end"] = max(prev["end"], end)  # the cut between them was under a frame
             continue
         if end > start:
@@ -288,32 +426,57 @@ def build_plan(
 
     title = None
     title_bottom = None
-    if opts["title"] and str(opts["title"]).strip():
+    title_spec = draw.STYLES[style]["title"]
+    wanted_title = str(opts["title"] or "").strip()
+    if wanted_title and not draw.clean_text(wanted_title, title_spec, opts["font"]).strip():
+        warnings.append("The title has no letters the fonts can draw, so no title was added.")
+        wanted_title = ""
+    if wanted_title:
         seconds = float(opts["title_seconds"])
-        title = draw.title_layout(str(opts["title"]), style, framing, opts["font"])
+        title = draw.title_layout(wanted_title, style, framing, opts["font"])
         title["end"] = total if seconds <= 0 else round(min(total, max(1.0, seconds)), 3)
-        title["hits_face"] = title["place"] == "top" and layout.title_hits_face(
-            framing, title["bottom"]
-        )
+        title["own_font"] = draw.uses_own_font(title["text"], title_spec, opts["font"])
         if title["place"] == "under":
             title_bottom = int(title["bottom"])
         if len(title["text"].split()) > 9:
             warnings.append("The title is long. Seven words or fewer reads better on a phone.")
     caption_centre = layout.caption_centre(framing, title_bottom)
-    on_screen = " ".join([c["text"] for c in cues] + ([title["text"]] if title else []))
-    if not draw.can_draw(on_screen, cap_spec, opts["font"]):
+    spoken_text = " ".join(c["text"] for c in cues)
+    missing = sorted(
+        set(draw.left_out(spoken_text, cap_spec, opts["font"]))
+        | set(draw.left_out(str(opts["title"] or ""), title_spec, opts["font"]))
+    )
+    if missing:
         warnings.append(
-            "No font on this machine has every character in this text, so some will show as "
+            "The fonts cannot draw "
+            + " ".join(missing[:12])
+            + ", so it was left off the screen. Emoji are not supported."
+        )
+    if not draw.can_draw(spoken_text, cap_spec, opts["font"]) or (
+        title and not draw.can_draw(title["text"], title_spec, opts["font"])
+    ):
+        warnings.append(
+            "No font on this machine has every letter in this text, so some will show as "
             "empty boxes. Pass --font with a font file that has them."
         )
 
     # 6. Overlays and zooms are anchored to spoken phrases, then mapped to output time.
-    def out_time_of_phrase(phrase: str) -> tuple[float, float] | None:
-        span = wordlib.find_span(words, phrase)
+    def out_time_of_phrase(phrase: Any) -> tuple[float, float] | None:
+        """Where a phrase is heard in the finished video: its first unbroken stretch."""
+        span = locate(phrase)
         if span is None:
             return None
-        hits = [w for w in out_words if span[0] <= w["src"] <= span[1]]
-        return (hits[0]["start"], hits[-1]["end"]) if hits else None
+        hits = sorted(
+            (w for w in out_words if span[0] <= w["src"] <= span[1]), key=lambda w: w["start"]
+        )
+        if not hits:
+            return None
+        run = [hits[0]]
+        for word in hits[1:]:
+            if word["src"] != run[-1]["src"] + 1 or word["start"] - run[-1]["end"] > 1.0:
+                break  # the rest of the phrase was moved or cut away from this part
+            run.append(word)
+        return run[0]["start"], run[-1]["end"]
 
     def out_time_of_source(t: float) -> float | None:
         for seg in segments:
@@ -327,28 +490,60 @@ def build_plan(
         if not path.is_file():
             warnings.append(f"Overlay file not found: {path}. It was left out.")
             continue
-        at = item.get("at")
-        start: float | None
-        spoken = None
-        if isinstance(at, (int, float)):
-            start = out_time_of_source(float(at))
-        else:
-            spoken = out_time_of_phrase(str(at)) if at else None
-            start = spoken[0] if spoken else None
-        if start is None:
-            warnings.append(f'Overlay {path.name}: could not place it at "{at}". It was left out.')
-            continue
-        length = float(
-            item.get("seconds") or (max(2.5, spoken[1] - spoken[0] + 0.6) if spoken else 3.0)
-        )
-        end = min(total, start + max(0.8, length))
-        if end - start < 0.5:
-            warnings.append(f"Overlay {path.name} falls at the very end and was left out.")
-            continue
-        kind = _overlay_kind(path)
         mode = str(item.get("mode") or "auto")
         if mode not in ("auto", "full", "card"):
-            raise ValueError(f"Overlay mode must be auto, full or card (got {mode}).")
+            raise ValueError(f"Overlay mode must be full or card (got {mode}).")
+        kind, clip_seconds, animated = _overlay_kind(path)
+        if kind is None:
+            warnings.append(
+                f"Overlay {path.name} is not a picture or video this can read. It was left out."
+            )
+            continue
+        at = item.get("at")
+        if isinstance(at, float) and at.is_integer():
+            at = int(at)
+        start: float | None = None
+        spoken = None
+        clock = _TIME.fullmatch(at) if isinstance(at, str) else None
+        if isinstance(at, bool) or at is None or not str(at).strip():
+            pass
+        elif clock:
+            start = out_time_of_source(float(clock.group(1)))
+        elif isinstance(at, float) or (isinstance(at, str) and _DECIMAL.fullmatch(at)):
+            raise ValueError(
+                f'Overlay {path.name}: write a time as "{str(at).strip()}s". A plain number '
+                "is a line of the transcript."
+            )
+        else:  # a line number, a range of lines, or spoken words
+            spoken = out_time_of_phrase(at)
+            start = spoken[0] if spoken else None
+        if start is None:
+            where = (
+                f"line {str(at).strip()} is not in the finished video"
+                if _LINES.fullmatch(str(at))
+                else f'could not place it at "{at}"'
+            )
+            warnings.append(f"Overlay {path.name}: {where}. It was left out.")
+            continue
+        try:
+            asked = float(item.get("seconds") or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Overlay seconds must be a number (got {item.get('seconds')})."
+            ) from exc
+        length = asked or (max(2.5, spoken[1] - spoken[0] + 0.6) if spoken else 3.0)
+        end = min(total, start + max(0.8, length))
+        if clip_seconds is not None:  # a clip cannot be shown for longer than it runs
+            end = min(end, start + clip_seconds)
+        if end - start < 0.5:
+            warnings.append(
+                f"Overlay {path.name} would be on screen for under half a second and was left out."
+            )
+            continue
+        if animated:
+            warnings.append(
+                f"Overlay {path.name} is animated. Its first frame is shown as a still."
+            )
         overlays.append(
             {
                 "file": str(path.resolve()),
@@ -361,7 +556,7 @@ def build_plan(
 
     zooms: list[dict[str, float]] = []
     for phrase in opts["zooms"] or []:
-        span_t = out_time_of_phrase(str(phrase))
+        span_t = out_time_of_phrase(phrase)
         if span_t is None:
             warnings.append(f'Zoom: could not find "{phrase}" in the kept speech.')
             continue
@@ -385,7 +580,8 @@ def build_plan(
 
     loud = analysis.get("loudness")
     gain = 0.0
-    if loud and opts["loudness"] is not None:
+    levelled = opts["loudness"] not in (None, False)
+    if loud and levelled:
         gain = round(min(24.0, max(-20.0, float(opts["loudness"]) - float(loud["lufs"]))), 2)
 
     if total < 3.0:
@@ -416,7 +612,7 @@ def build_plan(
             "removed_seconds": round(max(0.0, duration - total), 2),
             "removed_pause_seconds": round(min(pause_seconds, max(0.0, duration - total)), 2),
             "fillers_removed": fillers_removed,
-            "lines_dropped": dropped_lines,
+            "lines_dropped": len(dropped),
             "sounds_absorbed": int(analysis.get("absorbed", 0)),
             "words_in": count,
             "words_out": len(out_words),
