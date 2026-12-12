@@ -439,9 +439,10 @@ class TestPlan(unittest.TestCase):
         for bad in ("loud", 5, -60, [1]):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 plan.merged_edit({"loudness": bad})
-        with self.assertRaises(ValueError) as raised:
-            plan.merged_edit({"title_seconds": "abc"})
-        self.assertIn("title_seconds", str(raised.exception))
+        for bad in ("abc", True, [1]):
+            with self.assertRaises(ValueError, msg=repr(bad)) as raised:
+                plan.merged_edit({"title_seconds": bad})
+            self.assertIn("title_seconds", str(raised.exception))
 
     def test_an_opening_line_with_no_sound_of_its_own_stays_where_it_is(self) -> None:
         # The speech model sometimes writes a stray word that runs on into a pause. Asked to
@@ -715,6 +716,12 @@ class TestDraw(unittest.TestCase):
             with self.assertRaises(draw.TitleTooLong):
                 draw.title_layout(" ".join(["extraordinarily"] * 40), style, framing)
         self.assertLess(time.time() - started, 2.0, "laying out a long title must not hang")
+        with self.assertRaises(draw.TitleTooLong) as raised:
+            draw.title_layout(
+                "Supercalifragilisticexpialidociousnessesque pricing", "clean", framing
+            )
+        self.assertIn("fewer or shorter words", str(raised.exception))
+        self.assertNotIn("seven", str(raised.exception))
 
     def test_a_long_but_possible_title_stays_inside_the_frame(self) -> None:
         framing = layout.choose_framing(1080, 1920, fx.face(top=0.42, bottom=0.62))
