@@ -2,9 +2,11 @@
 
 How to make the calls in step 3 of `SKILL.md`. Read the whole transcript before deciding anything: the best opening line is often near the end.
 
+These are an editor's working rules, not findings. The study behind this skill did not test any of them.
+
 ## The opening line
 
-The first sentence decides whether a stranger stays. Look for a line that already exists in the recording and does one of these:
+Treat the first sentence as the one a stranger judges the video by. Look for a line that already exists in the recording and does one of these:
 
 | Kind | What it sounds like |
 |---|---|
@@ -19,9 +21,11 @@ How to choose:
 - Prefer a line that makes sense with no context. "And that changed everything" fails. "I stopped billing by the hour" works.
 - Prefer a short one. Under about fifteen words is a guide, not a limit. A longer line that lands beats a short one that does not.
 - A line that promises what the rest of the video delivers is better than a line that merely sounds dramatic.
+- It has to be a whole line. The editor moves whole sentences, because half a sentence leaves the other half stranded.
 - After moving it, read the first three lines in their new order. If the second line starts with "So" or "And" and now reads oddly, drop that line or pick a different opener.
 - If the best line is already first, pass no `--hook`.
 - If no line works, say so plainly, suggest one or two openers the user could record in their own words, and deliver the edit without a moved line.
+- An opening can be more than one line: `--hook 9-10` moves both, in order.
 
 The moved line is taken out of its original place, so it is heard once.
 
@@ -53,7 +57,7 @@ Three to seven words, on screen from the first frame, saying what the viewer get
 | "My thoughts on freelancing and pricing and clients" | "The pricing mistake freelancers make" |
 | The opening line, word for word | A different angle on the same promise |
 
-The title and the opening line work as a pair: one is read while the other is heard, so two angles on the same promise hold attention better than the same words twice. A title that does not fit clear of the speaker's face is flagged by the check. Shorten it.
+The title and the opening line work as a pair: one is read while the other is heard. Two angles on the same promise give the viewer more than the same words twice. A title that does not fit clear of the speaker's face is flagged by the check. Shorten it.
 
 ## Pictures and clips
 
@@ -62,10 +66,10 @@ Attach each one to the phrase it shows:
 ```
 --overlay "pricing-page.png@three packages instead of one quote"
 --overlay "invoice.png@doubled my income@3"
---overlay "desk.mp4@every single quarter@4@full"
+--overlay "receipt.png@every single quarter@4@card"
 ```
 
-After the file and the phrase come two optional parts, in either order: seconds on screen, and `card` (the picture floats over the speaker with rounded corners) or `full` (it fills the frame). Without them, a tall picture fills the frame, a wide one becomes a card, and it stays for as long as the phrase takes, with a minimum of two and a half seconds. Captions stay on top of every overlay.
+In place of the phrase, a line number works too (`chart.png@5` shows it during line 5), and a clip with no speech takes a time in the source instead (`chart.png@12.5s`). After the file and the phrase come two optional parts, in either order: seconds on screen, and `card`. Without them the picture takes the whole frame for as long as the phrase takes, with a minimum of two and a half seconds: a tall one edge to edge, a wide one whole over a blurred copy of itself. With `card` it floats over the speaker with rounded corners instead, which suits a small screenshot the speaker is pointing at. Captions stay on top of every overlay. A clip is never shown for longer than it runs.
 
 Two or three overlays in a one-minute video is plenty. Do not cover the opening line: let the viewer see the speaker first.
 
@@ -95,7 +99,6 @@ Calls: lines 1 and 2 are warm-up, so drop them. Line 4 is a result and stands al
 ```
 python3 <SKILL_DIR>/scripts/reel.py render talk.mp4 \
   --title "Stop billing by the hour" \
-  --hook "I doubled my income the month I stopped billing hourly" \
-  --drop "so, hey everyone, welcome back" \
-  --drop "Today I want to talk about pricing your freelance work"
+  --hook 4 \
+  --drop 1-2
 ```

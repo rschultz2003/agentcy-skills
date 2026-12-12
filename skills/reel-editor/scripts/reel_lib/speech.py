@@ -19,7 +19,7 @@ def backend_installed() -> bool:
 def load_model(model_name: str = DEFAULT_MODEL, *, allow_download: bool = False):
     if not backend_installed():
         raise SpeechError(
-            "The speech model library is missing. Run: python3 -m pip install faster-whisper"
+            "The speech model library is missing. Run `reel.py doctor` for the install command."
         )
     from faster_whisper import WhisperModel
 
@@ -30,10 +30,21 @@ def load_model(model_name: str = DEFAULT_MODEL, *, allow_download: bool = False)
     except Exception as exc:  # the library raises several unrelated types here
         if allow_download:
             raise SpeechError(f"Could not download the '{model_name}' speech model: {exc}") from exc
+        flag = "" if model_name == DEFAULT_MODEL else f" --model {model_name}"
         raise SpeechError(
             f"The '{model_name}' speech model is not on this machine yet. "
-            "Run `reel.py doctor --fix` once while online to download it."
+            f"Run `reel.py doctor --fix{flag}` once while online to download it."
         ) from exc
+
+
+def _prompt(vocab: str | None) -> str | None:
+    """The speaker's names and terms, as a hint to the model.
+
+    The hint ends in a full stop on purpose. Given a bare list of words, the model copies
+    that style and stops writing full stops itself, which loses every sentence break.
+    """
+    words = (vocab or "").strip().rstrip(".").strip()
+    return f"{words}." if words else None
 
 
 def transcribe(
@@ -64,7 +75,7 @@ def transcribe(
         word_timestamps=True,
         vad_filter=True,
         condition_on_previous_text=False,
-        initial_prompt=(vocab or None),
+        initial_prompt=_prompt(vocab),
     )
     words: list[dict[str, Any]] = []
     for segment in segments:

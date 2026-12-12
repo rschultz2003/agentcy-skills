@@ -88,7 +88,7 @@ def _caption_layers(plan: dict[str, Any], layer_dir: Path, pop: bool) -> dict[st
     lines.append(f"file '{timeline[-1][2] if timeline else blank.name}'")
     playlist = layer_dir / "captions.ffconcat"
     playlist.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {"playlist": str(playlist), "cues": records, "fonts": sorted(fonts)}
+    return {"playlist": playlist.name, "cues": records, "fonts": sorted(fonts)}
 
 
 INLINE_GRAPH_LIMIT = 12000  # characters; longer filter graphs are passed in a file
@@ -105,7 +105,7 @@ def _graph_args(graph: str, path: Path) -> list[str]:
         return ["-filter_complex", graph.replace("\n", "")]
     path.write_text(graph + "\n", encoding="utf-8")
     flag = "-/filter_complex" if media.ffmpeg_major() >= 7 else "-filter_complex_script"
-    return [flag, str(path)]
+    return [flag, path.name]
 
 
 def _segment_chains(plan: dict[str, Any]) -> tuple[list[str], list[list[str]], int]:
@@ -143,14 +143,16 @@ def _segment_chains(plan: dict[str, Any]) -> tuple[list[str], list[list[str]], i
         a_names = [f"[{tag}a{k}]" for k in range(count)]
         v_feed = [f"[{tag}vs{k}]" for k in range(count)] if count > 1 else [f"[{tag}vn]"]
         a_feed = [f"[{tag}as{k}]" for k in range(count)] if count > 1 else [f"[{tag}an]"]
+        reach = max(float(seg["end"]) for seg in segs) - offset + 0.1
         lines.append(
-            f"{v_src}fps={fps_s}:start_time=0"
+            f"{v_src}fps={fps_s}:start_time=0,{_SQUARE_PIXELS}"
             + (f",split={count}" if count > 1 else "")
             + "".join(v_feed)
         )
-        if has_audio:
+        if has_audio:  # padded, so sound that stops before the picture cannot cut a segment short
             lines.append(
-                f"{a_src}aresample=48000:first_pts=0,aformat=channel_layouts=stereo"
+                f"{a_src}aresample=48000:first_pts=0,aformat=channel_layouts=stereo,"
+                f"apad=whole_dur={reach:.3f}"
                 + (f",asplit={count}" if count > 1 else "")
                 + "".join(a_feed)
             )
@@ -219,6 +221,13 @@ def _zoom_chains(plan: dict[str, Any], src: str) -> tuple[list[str], str]:
     return lines, current
 
 
+_SQUARE_PIXELS = "scale=trunc(iw*sar/2)*2:ih,setsar=1"  # undo non-square pixels first
+
+
+def _blur() -> str:
+    return "gblur=sigma=14" if media.has_filter("gblur") else "boxblur=10:2"
+
+
 def _reframe_chain(plan: dict[str, Any], src: str, dst: str) -> list[str]:
     framing = plan["framing"]
     mode = framing["mode"]
@@ -239,7 +248,7 @@ def _reframe_chain(plan: dict[str, Any], src: str, dst: str) -> list[str]:
     return [
         f"{src}split[fit_a][fit_b]",
         "[fit_a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
-        f"gblur=sigma=14,scale={TARGET_W}:{TARGET_H}:flags=bilinear,lutyuv=y=val*0.62[fit_bg]",
+        f"{_blur()},scale={TARGET_W}:{TARGET_H}:flags=bilinear,lutyuv=y=val*0.62[fit_bg]",
         f"[fit_b]scale={TARGET_W}:-2:flags=lanczos[fit_fg]",
         f"[fit_bg][fit_fg]overlay=0:{band_top},setsar=1{dst}",
     ]
@@ -253,7 +262,11 @@ def _tonemap_chain(src: str, dst: str) -> str:
 
 
 def _prepare_overlays(plan: dict[str, Any], layer_dir: Path) -> list[dict[str, Any]]:
-    """Resolve each overlay to concrete inputs and geometry."""
+    """Resolve each overlay to concrete inputs and geometry.
+
+    `full` shows a tall picture or clip edge to edge, and a wide one whole over a blurred
+    copy of itself. `card` floats it over the speaker with rounded corners.
+    """
     from PIL import Image, ImageOps
 
     lowest = int(plan["caption_centre"]) - 130
@@ -273,19 +286,23 @@ def _prepare_overlays(plan: dict[str, Any], layer_dir: Path) -> list[dict[str, A
         else:
             info = media.probe(path)
             width, height = int(info["width"]), int(info["height"])
-            entry["end"] = round(
-                min(float(item["end"]), float(item["start"]) + float(info["duration"])), 3
-            )
             picture = None
-        mode = item["mode"]
-        if mode == "auto":
-            mode = "full" if width / height <= 0.8 else "card"
+        mode = "full" if item["mode"] == "auto" else item["mode"]
         entry["mode"] = mode
+        entry["tall"] = width / height <= 0.8
         if mode == "full":
             if picture is not None:
                 out = layer_dir / f"overlay_{n}.png"
-                draw.cover_image(path, (TARGET_W, TARGET_H)).save(out)
-                entry["layer"] = str(out)
+                size = (TARGET_W, TARGET_H)
+                made = (
+                    draw.cover_image(path, size)
+                    if entry["tall"]
+                    else draw.backdrop_image(path, size)
+                )
+                made.save(out)
+                entry["layer"] = out.name
+            else:
+                entry["fit_height"] = max(2, round(TARGET_W * height / width / 2) * 2)
         else:
             geometry = draw.card_geometry(width, height, card_centre, lowest)
             shadow, mask, flat = draw.card_layers(geometry, picture)
@@ -293,15 +310,11 @@ def _prepare_overlays(plan: dict[str, Any], layer_dir: Path) -> list[dict[str, A
             if flat is not None:
                 out = layer_dir / f"overlay_{n}.png"
                 flat.save(out)
-                entry["layer"] = str(out)
+                entry["layer"] = out.name
             else:
-                shadow_path, mask_path = (
-                    layer_dir / f"overlay_{n}_shadow.png",
-                    layer_dir / f"overlay_{n}_mask.png",
-                )
-                shadow.save(shadow_path)
-                mask.save(mask_path)
-                entry["shadow"], entry["mask"] = str(shadow_path), str(mask_path)
+                shadow.save(layer_dir / f"overlay_{n}_shadow.png")
+                mask.save(layer_dir / f"overlay_{n}_mask.png")
+                entry["shadow"], entry["mask"] = f"overlay_{n}_shadow.png", f"overlay_{n}_mask.png"
         ready.append(entry)
     return ready
 
@@ -368,10 +381,24 @@ def build(
             next_input += 1
         elif ov["mode"] == "full":
             cmd += ["-t", _fmt(length), "-i", ov["file"]]
-            graph.append(
-                f"[{next_input}:v:0]fps={fps_s},scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=increase,"
-                f"crop={TARGET_W}:{TARGET_H},setsar=1,format=rgba,{fades}[ov{n}]"
+            cover = (
+                f"scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=increase,"
+                f"crop={TARGET_W}:{TARGET_H},setsar=1"
             )
+            src = f"[{next_input}:v:0]fps={fps_s},{_SQUARE_PIXELS}"
+            if ov["tall"]:  # edge to edge
+                graph.append(f"{src},{cover},format=rgba,{fades}[ov{n}]")
+            else:  # the whole clip, over a blurred copy of itself
+                top = draw.backdrop_top(int(ov["fit_height"]))
+                graph.append(f"{src},split[ovb{n}][ovf{n}]")
+                graph.append(
+                    f"[ovb{n}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+                    f"{_blur()},scale={TARGET_W}:{TARGET_H}:flags=bilinear,lutyuv=y=val*0.55[ovbg{n}]"
+                )
+                graph.append(f"[ovf{n}]scale={TARGET_W}:{ov['fit_height']}:flags=lanczos[ovfg{n}]")
+                graph.append(
+                    f"[ovbg{n}][ovfg{n}]overlay=0:{top},setsar=1,format=rgba,{fades}[ov{n}]"
+                )
             graph.append(f"{current}[ov{n}]overlay=0:0:eof_action=pass:{enable}[vov{n}]")
             next_input += 1
         else:  # video card: shadow underneath, corners rounded by a mask
@@ -384,7 +411,7 @@ def build(
             graph.append(f"{current}[ovs{n}]overlay=0:0:eof_action=pass:{enable}[vovs{n}]")
             graph.append(
                 f"[{vid}:v:0]fps={fps_s},scale={g['w']}:{g['h']},setsar=1,format=rgba[ovc{n}]"
-            )
+            )  # a card is sized from the clip's display shape, so no pixel-shape step is needed
             graph.append(f"[{mk}:v]format=gray[ovm{n}]")
             graph.append(f"[ovc{n}][ovm{n}]alphamerge,{fades}[ov{n}]")
             graph.append(
@@ -409,7 +436,7 @@ def build(
             "-t",
             _fmt(total if whole else end + 0.05),
             "-i",
-            str(title_png),
+            title_png.name,
         ]
         chain = "format=rgba"
         if not whole:
@@ -434,11 +461,15 @@ def build(
 
     graph.append(f"{current}format=yuv420p[vout]")
     if has_audio:
-        gain = float(plan.get("gain_db", 0.0))
-        graph.append(
-            f"[acat]highpass=f=70,volume={gain:.2f}dB,alimiter=limit=0.891:attack=5:release=60:level=0[aout]"
-        )
-    cmd += _graph_args(";\n".join(graph), layer_dir.parent / "graph.txt") + ["-map", "[vout]"]
+        if plan.get("edit", {}).get("loudness") is False:
+            graph.append("[acat]anull[aout]")  # asked to leave the sound exactly as recorded
+        else:
+            gain = float(plan.get("gain_db", 0.0))
+            graph.append(
+                f"[acat]highpass=f=70,volume={gain:.2f}dB,"
+                "alimiter=limit=0.891:attack=5:release=60:level=0[aout]"
+            )
+    cmd += _graph_args(";\n".join(graph), layer_dir / "graph.txt") + ["-map", "[vout]"]
     if has_audio:
         cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]
@@ -457,10 +488,17 @@ def render(
     out_path = out_path.expanduser().resolve()
     if out_path == source:
         raise media.MediaError("The output path is the source file. Choose a different name.")
+    if not source.is_file():
+        raise media.MediaError(
+            f"The clip this work folder was prepared from is no longer at {source}. Put it "
+            "back, or run `reel.py prepare` on the clip where it is now."
+        )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd, manifest = build(plan, work_dir, out_path, pop=pop)
-    media.run(cmd, what="render")
     folder = render_dir(work_dir, out_path)
-    manifest.update({"output": str(out_path), "plan": plan, "layers": str(folder / "layers")})
+    # Layer files are named without their folder and ffmpeg runs inside it, so a "#", "?"
+    # or "%" in the user's own folder names can never be read as part of a pattern or URL.
+    media.run(cmd, what="render", cwd=folder / "layers")
+    manifest.update({"output": str(out_path), "plan": plan})
     media.write_json(folder / "manifest.json", manifest)
     return manifest

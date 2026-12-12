@@ -269,4 +269,12 @@ def build_cues(
         cue["end"] = round(max(end, cue["start"] + 0.05), 3)
         cue["start"] = round(cue["start"], 3)
         cue["text"] = " ".join(w["text"] for w in cue["words"])
+    # A caption that would flash by borrows a little time from the one after it, when
+    # that one has time to spare. Being a beat late is easier to read than a flicker.
+    for cue, nxt in zip(cues, cues[1:]):
+        short_by = min_show - (cue["end"] - cue["start"])
+        touching = nxt["start"] - cue["end"] < 0.02
+        if short_by > 0 and touching and nxt["end"] - nxt["start"] - short_by >= min_show:
+            cue["end"] = round(cue["start"] + min_show, 3)
+            nxt["start"] = cue["end"]
     return cues
