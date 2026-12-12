@@ -1,142 +1,490 @@
-"""End-to-end synthetic pipeline test for reel-editor.
+"""End-to-end tests for reel-editor: a real clip goes in, a checked video comes out.
 
-Runs in the Pipeline job and soft step of verify.steps.sh (never collected by Check).
-Generates all temporary media inside tempfile.TemporaryDirectory() so zero media files
-are ever written into the repository.
+Every clip is generated here, in a temporary folder: a drawn speaker and shaped noise
+that behaves like speech. Nothing recorded is used and nothing is written to the repo.
+
+Needs ffmpeg, numpy, Pillow and onnxruntime. The spoken test also needs faster-whisper
+with its `small` model on this machine and a text-to-speech command (`espeak-ng`, the
+macOS `say`, or `piper` with REEL_TEST_PIPER_VOICE set to a voice file); it is skipped,
+with the reason printed, when either is missing.
 """
 
 from __future__ import annotations
 
-import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-SCRIPTS_DIR = REPO_ROOT / "skills" / "reel-editor" / "scripts"
-EXPECTED_FOOTER = (
-    "This checks the baseline edit that viral small-account videos share. "
-    "It does not predict views."
-)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests import reel_fixtures as fx  # noqa: E402
+
+HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+READY = HAVE_FFMPEG and not fx.MISSING
+WHY_NOT = "needs ffmpeg and ffprobe on PATH" if not HAVE_FFMPEG else fx.INSTALL_HINT
+
+if READY:
+    import reel  # noqa: E402
+    from reel_lib import check, faces, media, speech  # noqa: E402
+
+PARTS = [
+    ("quiet", 0.9), ("talk", 2.2), ("quiet", 1.6), ("talk", 1.8), ("quiet", 0.3),
+    ("talk", 1.4), ("quiet", 2.4), ("talk", 2.0), ("quiet", 0.8),
+]  # fmt: skip
+TALK_SECONDS = sum(seconds for kind, seconds in PARTS if kind == "talk")
 
 
-def _run_script(name: str, args: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
-    cmd = [sys.executable, str(SCRIPTS_DIR / name), *args]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if check and proc.returncode != 0:
-        raise AssertionError(
-            f"Script {name} failed (exit {proc.returncode})\n"
-            f"CMD: {' '.join(cmd)}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+def _write_wav(path: Path, samples) -> None:
+    import numpy as np
+
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(fx.RATE)
+        handle.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+def _make_clip(
+    folder: Path,
+    name: str,
+    *,
+    audio_wav: Path | None,
+    seconds: float,
+    size: tuple[int, int] = (1280, 720),
+    speaker_at: float | None = 0.72,
+    scale: float = 0.7,
+    rate: str = "30",
+    whole_audio: bool = False,
+) -> Path:
+    """A still of the drawn speaker (or a plain card) held for `seconds`, with the audio."""
+    from PIL import Image
+
+    still = folder / f"{name}.png"
+    if speaker_at is None:
+        Image.new("RGB", size, (70, 90, 110)).save(still)
+    else:
+        fx.cartoon_speaker(size[0], size[1], cx=speaker_at, scale=scale).save(still)
+    clip = folder / f"{name}.mp4"
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-loop",
+        "1",
+        "-framerate",
+        rate,
+        "-t",
+        f"{seconds:.3f}",
+        "-i",
+        str(still),
+    ]
+    if audio_wav is not None:
+        cmd += ["-i", str(audio_wav), "-c:a", "aac", "-b:a", "128k"]
+        cmd += [] if whole_audio else ["-shortest"]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(clip)]
+    subprocess.run(cmd, check=True)
+    return clip
+
+
+def _line(report: dict, name: str) -> dict:
+    return next(item for item in report["items"] if item["name"] == name)
+
+
+@unittest.skipUnless(READY, WHY_NOT)
+class TestSyntheticPipeline(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        cls.clips = {}
+        total = sum(seconds for _, seconds in PARTS)
+        for label, noise in (("quiet", None), ("noisy", -40.0)):
+            wav = cls.root / f"{label}.wav"
+            _write_wav(wav, fx.speech_like(PARTS, noise_db=noise))
+            cls.clips[label] = _make_clip(cls.root, label, audio_wav=wav, seconds=total)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def _render(self, label: str, out_name: str, edit: dict) -> tuple[dict, dict, Path]:
+        work = self.root / "work" / label
+        if not (work / "analysis.json").is_file():
+            reel.prepare(
+                self.clips[label],
+                work,
+                model="small",
+                language=None,
+                vocab=None,
+                transcript=False,
+                quiet=True,
+            )
+        out = self.root / out_name
+        report = reel.render_one(work, edit, out, pop=True)
+        manifest = media.read_json(work / "renders" / out.stem / "manifest.json")
+        return report, manifest["plan"], out
+
+    def test_wide_clip_with_an_off_centre_speaker_becomes_a_checked_vertical_video(self) -> None:
+        report, plan, out = self._render(
+            "noisy", "vertical.mp4", {"title": "Stop billing by the hour", "style": "punch"}
         )
-    return proc
+        info = media.probe(out)
+        self.assertEqual((info["width"], info["height"]), (1080, 1920))
+        self.assertTrue(info["has_audio"])
+        self.assertEqual(plan["framing"]["mode"], "crop")
+        self.assertAlmostEqual(plan["framing"]["face"]["cx"], 0.5, delta=0.03)
+        for name in ("Format", "Speaker", "Title", "Pauses", "Loudness"):
+            self.assertEqual(_line(report, name)["level"], check.PASS, _line(report, name))
+        self.assertNotEqual(report["verdict"], "fail")
+        loud = media.measure_loudness(out)
+        self.assertAlmostEqual(loud["lufs"], -14.0, delta=1.6)
+        self.assertLessEqual(loud["true_peak"], -0.4)
+
+    def test_long_pauses_are_cut_and_short_ones_kept(self) -> None:
+        _report, plan, out = self._render("quiet", "tight.mp4", {})
+        # Three long silences come down to 0.25s; the 0.3s one stays; the lead-in and the
+        # tail are trimmed to a short breath.
+        expected = TALK_SECONDS + 2 * 0.25 + 0.3 + 0.08 + 0.35
+        self.assertAlmostEqual(plan["duration"], expected, delta=0.3)
+        self.assertAlmostEqual(media.probe(out)["duration"], plan["duration"], delta=0.12)
+        self.assertEqual(plan["stats"]["cuts"], 2)
+
+    def test_a_noisy_room_is_cut_as_tightly_as_a_quiet_one(self) -> None:
+        _r1, quiet, _ = self._render("quiet", "tight.mp4", {})
+        _r2, noisy, _ = self._render("noisy", "tight-noisy.mp4", {})
+        removed_quiet = quiet["stats"]["removed_seconds"]
+        self.assertGreater(removed_quiet, 4.0)
+        self.assertGreaterEqual(noisy["stats"]["removed_seconds"], 0.9 * removed_quiet)
+
+    def test_an_overlay_covers_the_frame_only_while_it_is_scheduled(self) -> None:
+        from PIL import Image
+
+        picture = self.root / "green.png"
+        Image.new("RGB", (1080, 1920), (20, 200, 60)).save(picture)
+        _report, plan, out = self._render(
+            "quiet",
+            "overlay.mp4",
+            {"overlays": [{"file": str(picture), "at": "1.5s", "seconds": 1.2}]},
+        )
+        shown = plan["overlays"][0]
+        during = media.grab_frame(out, (shown["start"] + shown["end"]) / 2).getpixel((540, 400))
+        after = media.grab_frame(out, shown["end"] + 0.6).getpixel((540, 400))
+        self.assertGreater(during[1], during[0] + 100, during)
+        self.assertLess(abs(after[1] - after[0]), 80, after)
+
+    def test_a_clip_used_as_an_overlay_is_not_shown_for_longer_than_it_runs(self) -> None:
+        short = self.root / "one-second.mp4"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+             "color=c=0x14c83c:s=640x360:r=30:d=1", "-pix_fmt", "yuv420p", str(short)],
+            check=True,
+        )  # fmt: skip
+        _report, plan, out = self._render(
+            "quiet",
+            "overlay-clip.mp4",
+            {"overlays": [{"file": str(short), "at": "1.5s", "seconds": 4}]},
+        )
+        shown = plan["overlays"][0]
+        self.assertEqual(shown["kind"], "video")
+        self.assertLessEqual(shown["end"] - shown["start"], 1.05)
+        after = media.grab_frame(out, shown["end"] + 0.5).getpixel((540, 400))
+        self.assertLess(abs(after[1] - after[0]), 80, after)
+
+    def test_a_recording_with_pixels_that_are_not_square_keeps_its_shape(self) -> None:
+        # 960x720 stored, shown at 1280x720. Stretched or not, the speaker's head is the
+        # tell: it is drawn round, so it must still be round in the finished frame.
+        squeezed = self.root / "squeezed.mp4"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(self.clips["quiet"]),
+             "-t", "5", "-vf", "scale=960:720,setsar=4/3", "-c:v", "libx264", "-preset",
+             "ultrafast", "-c:a", "copy", str(squeezed)],
+            check=True,
+        )  # fmt: skip
+        self.assertEqual(media.probe(squeezed)["width"], 1280)
+        self.assertEqual(media.grab_frame(squeezed, 1.0).size, (1280, 720))
+        work = self.root / "work" / "squeezed"
+        reel.prepare(
+            squeezed, work, model="small", language=None, vocab=None, transcript=False, quiet=True
+        )
+        out = self.root / "squeezed-out.mp4"
+        report = reel.render_one(work, {}, out, pop=True)
+        self.assertEqual(_line(report, "Format")["level"], check.PASS, _line(report, "Format"))
+        self.assertEqual(_line(report, "Speaker")["level"], check.PASS, _line(report, "Speaker"))
+
+        def head_shape(image) -> float:
+            found = faces.detect(image)
+            self.assertTrue(found, "no face found")
+            return (found[0]["x2"] - found[0]["x1"]) / (found[0]["y2"] - found[0]["y1"])
+
+        as_drawn = head_shape(media.grab_frame(self.clips["quiet"], 1.0))
+        finished = head_shape(media.grab_frame(out, 1.0).resize((540, 960)))
+        self.assertAlmostEqual(finished / as_drawn, 1.0, delta=0.12)
+
+    def _prepared(self, name: str, **clip) -> Path:
+        clip.setdefault("audio_wav", self.root / "quiet.wav")
+        clip.setdefault("seconds", 5.0)
+        source = _make_clip(self.root, name, **clip)
+        work = self.root / "work" / name
+        reel.prepare(
+            source, work, model="small", language=None, vocab=None, transcript=False, quiet=True
+        )
+        return work
+
+    def test_a_title_reported_as_clear_really_is_clear_of_the_face(self) -> None:
+        # Measured on the finished frame, not read back from the plan: find the face in
+        # the output and the title's own pixels, and see whether they overlap.
+        for name, scale in (("normal", 0.7), ("close", 1.25)):
+            for style in ("clean", "punch"):
+                work = self._prepared(name, scale=scale)
+                out = self.root / f"{name}-{style}.mp4"
+                report = reel.render_one(
+                    work, {"title": "The pricing mistake freelancers make", "style": style}, out,
+                    pop=True,
+                )  # fmt: skip
+                manifest = media.read_json(work / "renders" / out.stem / "manifest.json")
+                level = _line(report, "Title")["level"]
+                if level != check.PASS:
+                    self.assertEqual(level, check.LOOK)
+                    self.assertFalse(manifest["plan"]["title"]["clear"], f"{name} {style}")
+                    continue
+                found = faces.detect(media.grab_frame(out, 0.5).resize((540, 960)))
+                self.assertTrue(found, f"{name} {style}: no face in the finished frame")
+                face_top, face_bottom = found[0]["y1"] * 2, found[0]["y2"] * 2
+                _left, top, _right, bottom = manifest["title"]["bbox"]
+                self.assertFalse(
+                    top < face_bottom and bottom > face_top,
+                    f"{name} {style}: title at {top}-{bottom} is on the face",
+                )
+        normal = media.read_json(
+            self.root / "work" / "normal" / "renders" / "normal-clean" / "check.json"
+        )
+        self.assertEqual(
+            _line(normal, "Title")["level"], check.PASS, "an ordinary framing has room"
+        )
+
+    def test_a_folder_name_with_a_hash_or_question_mark_still_renders(self) -> None:
+        wav = self.root / "quiet.wav"
+        home = self.root / "take #2 what? 100%"
+        home.mkdir()
+        made = _make_clip(self.root, "plainname", audio_wav=wav, seconds=4.0)
+        clip = home / "clip [final] #3.mp4"
+        shutil.move(made, clip)
+        out = home / "out #1.mp4"
+        code = reel.main(
+            [
+                "render",
+                str(clip),
+                "--work",
+                str(home / "work"),
+                "--out",
+                str(out),
+                "--title",
+                "A title",
+            ]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(media.probe(out)["width"], 1080)
+
+    def test_other_frame_rates_keep_their_rate_and_their_length(self) -> None:
+        for rate, expected in (("25", 25.0), ("30000/1001", 29.97), ("60", 60.0)):
+            name = "fps" + rate.replace("/", "-")
+            work = self._prepared(name, rate=rate, seconds=6.0)
+            out = self.root / f"{name}-out.mp4"
+            report = reel.render_one(work, {"title": "Frame rates"}, out, pop=True)
+            info = media.probe(out)
+            plan = media.read_json(work / "renders" / out.stem / "manifest.json")["plan"]
+            self.assertAlmostEqual(info["fps"], expected, delta=0.01)
+            self.assertAlmostEqual(info["duration"], plan["duration"], delta=0.1)
+            self.assertEqual(_line(report, "Format")["level"], check.PASS, _line(report, "Format"))
+
+    def test_sound_longer_or_shorter_than_the_picture_ends_with_the_picture(self) -> None:
+        wav = self.root / "quiet.wav"  # 13.4 seconds
+        longer = self._prepared("longsound", audio_wav=wav, seconds=8.0, whole_audio=True)
+        notes = media.read_json(longer / "analysis.json")["warnings"]
+        self.assertTrue(any("longer than the picture" in n for n in notes), notes)
+        short_wav = self.root / "short.wav"
+        _write_wav(short_wav, fx.speech_like(PARTS[:4]))  # 6.5 seconds of sound
+        shorter = self._prepared("shortsound", audio_wav=short_wav, seconds=10.0, whole_audio=True)
+        notes = media.read_json(shorter / "analysis.json")["warnings"]
+        self.assertTrue(any("before the picture" in n for n in notes), notes)
+        for work in (longer, shorter):
+            out = self.root / f"{work.name}-out.mp4"
+            report = reel.render_one(work, {}, out, pop=True)
+            info = media.probe(out)
+            self.assertEqual(_line(report, "Format")["level"], check.PASS, _line(report, "Format"))
+            self.assertAlmostEqual(info["audio_duration"], info["duration"], delta=0.25)
+        self.assertLess(media.probe(self.root / "shortsound-out.mp4")["duration"], 7.5)
+
+    def test_volume_is_left_alone_when_asked(self) -> None:
+        soft = self.root / "soft.wav"
+        _write_wav(soft, fx.speech_like(PARTS[:4]) * 0.3)  # about ten decibels under the target
+        work = self._prepared("soft", audio_wav=soft, seconds=6.5)
+        source = media.read_json(work / "analysis.json")["loudness"]["lufs"]
+        self.assertLess(source, -20.0)
+        levelled, untouched = self.root / "soft-levelled.mp4", self.root / "soft-asis.mp4"
+        reel.render_one(work, {}, levelled, pop=True)
+        report = reel.render_one(work, {"loudness": False}, untouched, pop=True)
+        self.assertAlmostEqual(media.measure_loudness(levelled)["lufs"], -14.0, delta=1.6)
+        kept = media.measure_loudness(untouched)
+        self.assertAlmostEqual(kept["lufs"], source, delta=1.0)
+        self.assertEqual(_line(report, "Loudness")["level"], check.INFO)
+
+    def test_check_does_not_say_ok_for_what_it_could_not_see(self) -> None:
+        work = self._prepared("blind")
+        out = self.root / "blind-out.mp4"
+        report = reel.render_one(work, {"title": "Now you see it"}, out, pop=True)
+        self.assertEqual(_line(report, "Title")["level"], check.PASS)
+        shutil.rmtree(work / "renders" / "blind-out" / "layers")
+        manifest = media.read_json(work / "renders" / "blind-out" / "manifest.json")
+        again = check.run(out, manifest, work / "renders" / "blind-out" / "layers")
+        self.assertEqual(_line(again, "Title")["level"], check.LOOK)
+        self.assertEqual(again["verdict"], "look")
+
+    def test_check_fails_when_the_title_is_not_in_the_video(self) -> None:
+        work = self._prepared("swap")
+        titled, plain = self.root / "swap-titled.mp4", self.root / "swap-plain.mp4"
+        reel.render_one(work, {"title": "Now you see it"}, titled, pop=True)
+        reel.render_one(work, {}, plain, pop=True)
+        folder = work / "renders" / "swap-titled"
+        manifest = media.read_json(folder / "manifest.json")
+        swapped = check.run(plain, manifest, folder / "layers")  # the manifest promises a title
+        self.assertEqual(_line(swapped, "Title")["level"], check.FAIL)
+        self.assertEqual(swapped["verdict"], "fail")
+
+    def test_sheet_saves_a_picture_of_the_edit(self) -> None:
+        from PIL import Image
+
+        _report, _plan, out = self._render("quiet", "tight.mp4", {})
+        sheet = self.root / "sheet.png"
+        code = reel.main(
+            ["sheet", str(out), "--out", str(sheet), "--work", str(self.root / "work" / "quiet")]
+        )
+        self.assertEqual(code, 0)
+        with Image.open(sheet) as picture:
+            self.assertGreater(picture.width, 6 * 300)
+            self.assertGreater(picture.height, 600)
+
+    def test_a_clip_without_a_face_keeps_the_whole_picture(self) -> None:
+        wav = self.root / "quiet.wav"
+        clip = _make_clip(self.root, "card", audio_wav=wav, seconds=6.0, speaker_at=None)
+        work = self.root / "work" / "card"
+        reel.prepare(
+            clip, work, model="small", language=None, vocab=None, transcript=False, quiet=True
+        )
+        report = reel.render_one(
+            work, {"title": "Screen recording"}, self.root / "card-out.mp4", pop=True
+        )
+        self.assertEqual(_line(report, "Speaker")["level"], check.INFO)
+        self.assertIn("whole picture", _line(report, "Speaker")["detail"])
+        self.assertEqual(_line(report, "Title")["level"], check.PASS)
+
+    def test_a_silent_clip_and_a_vertical_clip_render(self) -> None:
+        clip = _make_clip(
+            self.root, "mute", audio_wav=None, seconds=3.0, size=(720, 1280), speaker_at=0.5
+        )
+        code = reel.main(
+            [
+                "render",
+                str(clip),
+                "--out",
+                str(self.root / "mute-out.mp4"),
+                "--work",
+                str(self.root / "work" / "mute"),
+                "--title",
+                "No sound",
+            ]
+        )
+        self.assertEqual(code, 0)
+        info = media.probe(self.root / "mute-out.mp4")
+        self.assertEqual((info["width"], info["height"], info["has_audio"]), (1080, 1920, False))
+
+    def test_a_choices_file_and_variants_render_one_video_each(self) -> None:
+        import contextlib
+        import io
+        import json
+
+        work = self._prepared("choices")
+        choices = self.root / "choices.json"
+        choices.write_text(
+            json.dumps(
+                {
+                    "title": "First title",
+                    "style": "boxed",
+                    "zooms": [],
+                    "loudness": False,
+                    "variants": [{"title": "Second title"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        out = self.root / "choices-out.mp4"
+        code = reel.main(
+            [
+                "render",
+                str(work),
+                "--edit",
+                str(choices),
+                "--out",
+                str(out),
+                "--variant",
+                ":: Third title",
+            ]
+        )
+        self.assertEqual(code, 0)
+        titles = []
+        for name in ("choices-out", "choices-out-v2", "choices-out-v3"):
+            self.assertTrue((self.root / f"{name}.mp4").is_file(), name)
+            plan = media.read_json(work / "renders" / name / "manifest.json")["plan"]
+            titles.append(plan["title"]["text"])
+            self.assertEqual(plan["style"], "boxed")
+        self.assertEqual(titles, ["First title", "Second title", "Third title"])
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = reel.main(["check", str(out), "--work", str(work), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(printed.getvalue())["output"], str(out))
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            self.assertEqual(reel.main(["transcript", str(work)]), 0)
+        self.assertIn("Clip      choices.mp4", text.getvalue())
+
+    def test_check_finds_the_render_again_and_refuses_a_stranger(self) -> None:
+        _report, _plan, out = self._render("quiet", "tight.mp4", {})
+        work = self.root / "work" / "quiet"
+        self.assertEqual(reel.main(["check", str(out), "--work", str(work)]), 0)
+        stranger = self.root / "stranger.mp4"
+        shutil.copy(out, stranger)
+        self.assertEqual(reel.main(["check", str(stranger), "--work", str(work)]), 1)
 
 
-def _synthesize_sentence_wav(text: str, out_wav: Path) -> float:
-    """Generate a spoken WAV using espeak-ng or macOS say, normalized to 16kHz mono PCM."""
-    raw_audio = out_wav.with_suffix(".raw.aiff")
+def _speak(text: str, wav: Path) -> bool:
+    """Say `text` into a 16 kHz mono WAV with whatever speech command this machine has."""
+    raw = wav.with_suffix(".raw.wav")
+    voice = os.environ.get("REEL_TEST_PIPER_VOICE", "")
     if shutil.which("espeak-ng"):
         subprocess.run(
-            ["espeak-ng", "-s", "150", "-w", str(out_wav), text],
+            ["espeak-ng", "-s", "150", "-w", str(raw), text], check=True, capture_output=True
+        )
+    elif shutil.which("say"):
+        raw = wav.with_suffix(".aiff")
+        subprocess.run(["say", "-r", "165", "-o", str(raw), text], check=True)
+    elif shutil.which("piper") and Path(voice).is_file():
+        subprocess.run(
+            ["piper", "-m", voice, "-f", str(raw)],
+            input=text.encode(),
             check=True,
             capture_output=True,
         )
-    elif shutil.which("say"):
-        subprocess.run(["say", "-r", "165", "-o", str(raw_audio), text], check=True)
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-i",
-                str(raw_audio),
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-c:a",
-                "pcm_s16le",
-                str(out_wav),
-            ],
-            check=True,
-        )
-        raw_audio.unlink(missing_ok=True)
     else:
-        raise unittest.SkipTest("Neither espeak-ng nor macOS say is installed for speech synthesis")
-
-    probe = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            str(out_wav),
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return float(probe.stdout.strip())
-
-
-def _generate_synthetic_talking_clip(tmp_dir: Path) -> tuple[Path, dict]:
-    """Build a 16:9 solid-slate video with 3 spoken sentences and 2 deliberate 2.0s pauses."""
-    sentences = [
-        "Most short videos lose viewers in the first second.",
-        "Put a clear title on screen right at the start.",
-        "Keep every pause short and burn in clean captions.",
-    ]
-
-    wavs: list[Path] = []
-    durations: list[float] = []
-    for idx, line in enumerate(sentences):
-        wav = tmp_dir / f"sent_{idx}.wav"
-        dur = _synthesize_sentence_wav(line, wav)
-        wavs.append(wav)
-        durations.append(dur)
-
-    lead_sil = tmp_dir / "sil_lead.wav"
-    mid_sil = tmp_dir / "sil_mid.wav"
-    tail_sil = tmp_dir / "sil_tail.wav"
-    for sil_path, sil_dur in ((lead_sil, 1.0), (mid_sil, 2.0), (tail_sil, 1.2)):
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "anullsrc=r=16000:cl=mono",
-                "-t",
-                f"{sil_dur:.2f}",
-                "-c:a",
-                "pcm_s16le",
-                str(sil_path),
-            ],
-            check=True,
-        )
-
-    sequence = [lead_sil, wavs[0], mid_sil, wavs[1], mid_sil, wavs[2], tail_sil]
-    seq_durs = [1.0, durations[0], 2.0, durations[1], 2.0, durations[2], 1.2]
-    total_dur = sum(seq_durs)
-
-    full_wav = tmp_dir / "speech_full.wav"
-    inputs: list[str] = []
-    for p in sequence:
-        inputs += ["-i", str(p)]
-    concat_spec = "".join(f"[{i}:a]" for i in range(len(sequence))) + (
-        f"concat=n={len(sequence)}:v=0:a=1[aout]"
-    )
+        return False
     subprocess.run(
         [
             "ffmpeg",
@@ -144,450 +492,125 @@ def _generate_synthetic_talking_clip(tmp_dir: Path) -> tuple[Path, dict]:
             "-loglevel",
             "error",
             "-y",
-            *inputs,
-            "-filter_complex",
-            concat_spec,
-            "-map",
-            "[aout]",
+            "-i",
+            str(raw),
+            "-ac",
+            "1",
+            "-ar",
+            str(fx.RATE),
             "-c:a",
             "pcm_s16le",
-            str(full_wav),
+            str(wav),
         ],
         check=True,
     )
-
-    video_path = tmp_dir / "synthetic_raw_16x9.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c=#1e293b:s=1280x720:r=30:d={total_dur:.3f}",
-            "-i",
-            str(full_wav),
-            "-shortest",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            str(video_path),
-        ],
-        check=True,
-    )
-
-    # Build a fallback word-level transcript aligned to the synthesized spoken segments.
-    fallback_words: list[dict] = []
-    cursor = 1.0
-    for sentence, s_dur in zip(sentences, durations):
-        tokens = sentence.split()
-        step = s_dur / max(1, len(tokens))
-        for tok_idx, tok in enumerate(tokens):
-            w_s = round(cursor + tok_idx * step, 3)
-            w_e = round(cursor + (tok_idx + 0.9) * step, 3)
-            fallback_words.append({"text": tok, "start": w_s, "end": w_e})
-        cursor += s_dur + 2.0
-
-    fallback_transcript = {
-        "language": "en",
-        "duration": round(total_dur, 3),
-        "words": fallback_words,
-    }
-    return video_path, fallback_transcript
+    return True
 
 
-class TestReelEditorSyntheticPipeline(unittest.TestCase):
-    def setUp(self) -> None:
-        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-            self.skipTest("ffmpeg/ffprobe not available")
-        try:
-            import PIL  # noqa: F401
-        except ImportError:
-            self.skipTest("Pillow not installed")
+def _speech_ready() -> str:
+    """Empty when the spoken test can run, otherwise the reason it cannot."""
+    if not READY:
+        return WHY_NOT
+    if not speech.backend_installed():
+        return "needs faster-whisper (python3 -m pip install faster-whisper)"
+    try:
+        speech.load_model("small")
+    except speech.SpeechError as exc:
+        return f"needs the speech model: {exc}"
+    return ""
 
-    def test_full_pipeline_and_negative_controls(self) -> None:
+
+@unittest.skipUnless(READY, WHY_NOT)
+class TestDoctor(unittest.TestCase):
+    def test_doctor_says_ready_on_a_machine_that_is(self) -> None:
+        reason = _speech_ready()
+        if reason:
+            self.skipTest(reason)
+        import contextlib
+        import io
+
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertTrue(reel.doctor(False, None))
+        self.assertIn("Ready.", printed.getvalue())
+        self.assertNotIn("[FAIL]", printed.getvalue())
+
+
+SENTENCES = [
+    "Hello everyone and welcome back to the channel.",
+    "Most people set their prices by the hour.",
+    "That is the biggest mistake you can make.",
+    "Here are three simple packages you can offer instead.",
+]
+
+
+@unittest.skipUnless(READY, WHY_NOT)
+class TestSpokenPipeline(unittest.TestCase):
+    def test_spoken_clip_is_cut_captioned_and_stays_in_sync(self) -> None:
+        reason = _speech_ready()
+        if reason:
+            self.skipTest(reason)
+        import numpy as np
+
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_dir = Path(tmp)
-            raw_video, fallback_transcript = _generate_synthetic_talking_clip(tmp_dir)
-
-            # 1. setup.py check runs cleanly and reports JSON status.
-            setup_proc = _run_script("setup.py", ["--check", "--json"], check=False)
-            setup_data = json.loads(setup_proc.stdout)
-            self.assertIn("checks", setup_data)
-            whisper_cached = any(
-                c["name"] == "whisper-model:small" and c["ok"] for c in setup_data["checks"]
+            root = Path(tmp)
+            pieces = [np.zeros(int(0.7 * fx.RATE), dtype="float32")]
+            for n, sentence in enumerate(SENTENCES):
+                wav = root / f"s{n}.wav"
+                if not _speak(sentence, wav):
+                    self.skipTest("needs a speech command: espeak-ng, say, or piper with a voice")
+                samples, _rate = media.read_wav(wav)
+                pieces += [samples, np.zeros(int(1.4 * fx.RATE), dtype="float32")]
+            audio = np.concatenate(pieces)
+            _write_wav(root / "talk.wav", audio)
+            clip = _make_clip(
+                root, "talk", audio_wav=root / "talk.wav", seconds=len(audio) / fx.RATE
             )
-
-            # 2. inspect_clip.py probes 16:9 clip and exports 3 reference frames.
-            work_dir = tmp_dir / "work_main"
-            inspect_json = work_dir / "inspect.json"
-            frames_dir = work_dir / "frames"
-            _run_script(
-                "inspect_clip.py",
-                [str(raw_video), "--out", str(inspect_json), "--export-frames", str(frames_dir)],
-            )
-            inspect_data = json.loads(inspect_json.read_text(encoding="utf-8"))
-            self.assertEqual(inspect_data["width"], 1280)
-            self.assertEqual(inspect_data["height"], 720)
-            self.assertEqual(inspect_data["orientation"], "horizontal")
-            self.assertTrue(inspect_data["has_audio"])
-            self.assertEqual(len(inspect_data.get("exported_frames", [])), 3)
-
-            # 3. transcribe.py (offline local model when cached, else synthetic alignment).
-            transcript_json = work_dir / "transcript.json"
-            if whisper_cached:
-                _run_script(
-                    "transcribe.py",
-                    [
-                        str(raw_video),
-                        "--out",
-                        str(transcript_json),
-                        "--model",
-                        "small",
-                        "--language",
-                        "en",
-                    ],
-                )
-                tr_data = json.loads(transcript_json.read_text(encoding="utf-8"))
-                if len(tr_data.get("words", [])) < 6:
-                    transcript_json.write_text(
-                        json.dumps(fallback_transcript, indent=2),
-                        encoding="utf-8",
-                    )
-            else:
-                transcript_json.write_text(
-                    json.dumps(fallback_transcript, indent=2),
-                    encoding="utf-8",
-                )
-
-            # 4. Raw clip scorecard without manifest reports honest "not verified" state.
-            raw_score_proc = _run_script("score.py", [str(raw_video), "--json"])
-            raw_metrics = json.loads(raw_score_proc.stdout)
-            self.assertIn("not verified", raw_metrics["title_status"])
-            self.assertIn("not verified", raw_metrics["captions_status"])
-            self.assertGreater(raw_metrics["silence_share_pct"], 20.0)
-
-            # 5. Full baseline pipeline: plan -> cut -> reframe -> title -> captions -> render.
-            edl_json = work_dir / "edl.json"
-            _run_script(
-                "plan_edit.py",
+            out = root / "talk-reel.mp4"
+            code = reel.main(
                 [
-                    "--video",
-                    str(raw_video),
-                    "--transcript",
-                    str(transcript_json),
-                    "--inspect",
-                    str(inspect_json),
+                    "render",
+                    str(clip),
+                    "--work",
+                    str(root / "work"),
+                    "--out",
+                    str(out),
+                    "--language",
+                    "en",
+                    "--vocab",
+                    "packages, prices",
                     "--title",
-                    "Keep viewers past second one",
-                    "--out",
-                    str(edl_json),
-                ],
+                    "Stop billing by the hour",
+                    "--hook",
+                    "That is the biggest mistake you can make",
+                    "--drop",
+                    "Hello everyone and welcome back to the channel",
+                    "--listen",
+                ]
             )
-            _run_script("cut.py", ["--edl", str(edl_json), "--work-dir", str(work_dir)])
-            _run_script("reframe.py", ["--edl", str(edl_json), "--work-dir", str(work_dir)])
-            _run_script("title.py", ["--edl", str(edl_json), "--work-dir", str(work_dir)])
-            _run_script("captions.py", ["--edl", str(edl_json), "--work-dir", str(work_dir)])
-            _run_script("overlays.py", ["--edl", str(edl_json), "--work-dir", str(work_dir)])
-
-            final_video = tmp_dir / "final_vertical.mp4"
-            _run_script(
-                "render.py",
-                ["--edl", str(edl_json), "--work-dir", str(work_dir), "--out", str(final_video)],
-            )
-
-            score_json_proc = _run_script(
-                "score.py",
-                [str(final_video), "--source", str(raw_video), "--json"],
-            )
-            metrics = json.loads(score_json_proc.stdout)
-            self.assertEqual(metrics["width"], 1080)
-            self.assertEqual(metrics["height"], 1920)
-            self.assertTrue(metrics["is_vertical_9_16"])
-            self.assertTrue(metrics["has_audio"])
-            self.assertTrue(metrics["title_present"], f"Title check failed: {metrics}")
-            self.assertTrue(metrics["captions_present"], f"Caption check failed: {metrics}")
-            self.assertGreater(metrics["caption_verification"]["gaps_checked"], 0)
-            self.assertEqual(
-                metrics["caption_verification"]["gaps_clear"],
-                metrics["caption_verification"]["gaps_checked"],
-            )
-            self.assertLess(
-                metrics["silence_share_pct"],
-                metrics["source_silence_share_pct"],
-                f"Expected silence share to drop: {metrics}",
-            )
-
-            score_text_proc = _run_script(
-                "score.py",
-                [str(final_video), "--source", str(raw_video)],
-            )
-            self.assertEqual(score_text_proc.stdout.strip().splitlines()[-1], EXPECTED_FOOTER)
-
-            # 6. Negative control 1: --no-title -> score.py reports title ABSENT.
-            no_title_dir = tmp_dir / "work_no_title"
-            no_title_edl = no_title_dir / "edl.json"
-            no_title_mp4 = tmp_dir / "final_no_title.mp4"
-            _run_script(
-                "plan_edit.py",
-                [
-                    "--video",
-                    str(raw_video),
-                    "--transcript",
-                    str(transcript_json),
-                    "--inspect",
-                    str(inspect_json),
-                    "--no-title",
-                    "--out",
-                    str(no_title_edl),
-                ],
-            )
-            _run_script(
-                "render.py",
-                [
-                    "--edl",
-                    str(no_title_edl),
-                    "--work-dir",
-                    str(no_title_dir),
-                    "--out",
-                    str(no_title_mp4),
-                ],
-            )
-            nt_metrics = json.loads(
-                _run_script("score.py", [str(no_title_mp4), "--json"]).stdout
-            )
-            self.assertFalse(nt_metrics["title_present"])
-            self.assertIn("ABSENT", nt_metrics["title_status"])
-            self.assertTrue(nt_metrics["captions_present"])
-
-            # Cross-manifest pixel negative control: score no_title_mp4 against the positive
-            # render's manifest to prove pixel detection fails when title is missing on frame 1.
-            pos_manifest = Path(f"{final_video}.manifest.json")
-            nt_cross = json.loads(
-                _run_script(
-                    "score.py",
-                    [str(no_title_mp4), "--manifest", str(pos_manifest), "--json"],
-                ).stdout
-            )
-            self.assertFalse(nt_cross["title_present"])
-            self.assertIn("pixel check failed on frame 1", nt_cross["title_status"])
-
-            # 7. Negative control 2: --no-captions -> score.py reports captions ABSENT.
-            no_cap_dir = tmp_dir / "work_no_captions"
-            no_cap_edl = no_cap_dir / "edl.json"
-            no_cap_mp4 = tmp_dir / "final_no_captions.mp4"
-            _run_script(
-                "plan_edit.py",
-                [
-                    "--video",
-                    str(raw_video),
-                    "--transcript",
-                    str(transcript_json),
-                    "--inspect",
-                    str(inspect_json),
-                    "--title",
-                    "Title only negative control",
-                    "--no-captions",
-                    "--out",
-                    str(no_cap_edl),
-                ],
-            )
-            _run_script(
-                "render.py",
-                [
-                    "--edl",
-                    str(no_cap_edl),
-                    "--work-dir",
-                    str(no_cap_dir),
-                    "--out",
-                    str(no_cap_mp4),
-                ],
-            )
-            nc_metrics = json.loads(
-                _run_script("score.py", [str(no_cap_mp4), "--json"]).stdout
-            )
-            self.assertTrue(nc_metrics["title_present"])
-            self.assertFalse(nc_metrics["captions_present"])
-            self.assertIn("ABSENT", nc_metrics["captions_status"])
-
-            # Cross-manifest pixel negative control for captions.
-            nc_cross = json.loads(
-                _run_script(
-                    "score.py",
-                    [str(no_cap_mp4), "--manifest", str(pos_manifest), "--json"],
-                ).stdout
-            )
-            self.assertFalse(nc_cross["captions_present"])
-            self.assertIn("pixel check failed", nc_cross["captions_status"])
-
-            # Lingering-caption negative control: point a manifest gap directly at a later active
-            # cue's time window and confirm adjacent-cue checking flags the lingering caption.
-            pos_manifest_data = json.loads(pos_manifest.read_text(encoding="utf-8"))
-            pos_cues = pos_manifest_data["captions"]["cues"]
-            self.assertGreaterEqual(len(pos_cues), 2)
-            later_cue = pos_cues[-1]
-            linger_manifest = tmp_dir / "linger_manifest.json"
-            linger_data = json.loads(json.dumps(pos_manifest_data))
-            linger_data["captions"]["gaps"] = [
-                {
-                    "start": round(float(later_cue["start"]), 3),
-                    "end": round(float(later_cue["end"]), 3),
-                }
+            self.assertEqual(code, 0)
+            report = media.read_json(root / "work" / "renders" / "talk-reel" / "check.json")
+            plan = media.read_json(root / "work" / "renders" / "talk-reel" / "manifest.json")[
+                "plan"
             ]
-            linger_manifest.write_text(json.dumps(linger_data, indent=2), encoding="utf-8")
-            linger_metrics = json.loads(
-                _run_script(
-                    "score.py",
-                    [str(final_video), "--manifest", str(linger_manifest), "--json"],
-                ).stdout
+            spoken = " ".join(cue["text"] for cue in plan["cues"]).lower()
+            self.assertTrue(plan["hook_moved"], plan["warnings"])
+            self.assertLess(spoken.find("mistake"), spoken.find("prices"), spoken)
+            self.assertNotIn("welcome", spoken)
+            self.assertEqual(_line(report, "Sync")["level"], check.PASS, _line(report, "Sync"))
+            self.assertEqual(_line(report, "Captions")["level"], check.PASS)
+            self.assertLess(plan["duration"], len(audio) / fx.RATE - 4.0)
+            # A vocabulary hint must not cost the transcript its sentence breaks.
+            transcript = media.read_json(root / "work" / "transcript.json")
+            ends = sum(
+                1 for w in transcript["words"] if w["text"].rstrip().endswith((".", "?", "!"))
             )
-            self.assertFalse(linger_metrics["captions_present"])
-            self.assertEqual(linger_metrics["caption_verification"]["gaps_clear"], 0)
-
-            # Previous-cue lingering negative control: trim a rendered cue's manifest end earlier
-            # and place a strictly non-overlapping gap immediately after that trimmed end while
-            # that previous cue is still visibly rendered in final_video, proving score.py's
-            # prev_cue branch catches a lingering previous caption.
-            target_idx = max(
-                range(len(pos_cues)),
-                key=lambda i: float(pos_cues[i]["end"]) - float(pos_cues[i]["start"]),
-            )
-            orig_start = float(pos_cues[target_idx]["start"])
-            orig_end = float(pos_cues[target_idx]["end"])
-            orig_dur = orig_end - orig_start
-            self.assertGreaterEqual(orig_dur, 0.35)
-            trimmed_end = round(orig_start + orig_dur * 0.35, 3)
-            gap_start = round(trimmed_end + 0.02, 3)
-            gap_end = round(orig_end - 0.02, 3)
-            self.assertGreater(gap_start, trimmed_end)
-            self.assertGreaterEqual(gap_end - gap_start, 0.14)
-
-            prev_linger_data = json.loads(json.dumps(pos_manifest_data))
-            prev_linger_data["captions"]["cues"][target_idx]["end"] = trimmed_end
-            for cue in prev_linger_data["captions"]["cues"]:
+            self.assertGreaterEqual(ends, 3, [w["text"] for w in transcript["words"]])
+            for cue in plan["cues"]:
+                inner = [w["text"] for w in cue["words"][:-1]]
                 self.assertFalse(
-                    float(cue["start"]) < gap_end and float(cue["end"]) > gap_start,
-                    f"Expected non-overlapping gap [{gap_start}, {gap_end}], overlapped {cue}",
+                    any(t.rstrip().endswith((".", "?", "!")) for t in inner), cue["text"]
                 )
-            prev_linger_data["captions"]["gaps"] = [{"start": gap_start, "end": gap_end}]
-            prev_linger_manifest = tmp_dir / "prev_linger_manifest.json"
-            prev_linger_manifest.write_text(
-                json.dumps(prev_linger_data, indent=2),
-                encoding="utf-8",
-            )
-            prev_linger_metrics = json.loads(
-                _run_script(
-                    "score.py",
-                    [str(final_video), "--manifest", str(prev_linger_manifest), "--json"],
-                ).stdout
-            )
-            self.assertFalse(prev_linger_metrics["captions_present"])
-            self.assertEqual(prev_linger_metrics["caption_verification"]["gaps_checked"], 1)
-            self.assertEqual(prev_linger_metrics["caption_verification"]["gaps_clear"], 0)
-            self.assertEqual(
-                prev_linger_metrics["caption_verification"]["cues_passed"],
-                prev_linger_metrics["caption_verification"]["cues_checked"],
-            )
-
-            # Stale work_dir invalidation: change edl.json title in existing work_dir and confirm
-            # render.py regenerates title_spec.json rather than reusing stale assets.
-            updated_edl_data = json.loads(edl_json.read_text(encoding="utf-8"))
-            updated_edl_data["title"]["text"] = "Freshly regenerated title"
-            edl_json.write_text(json.dumps(updated_edl_data, indent=2), encoding="utf-8")
-            rerender_mp4 = tmp_dir / "final_rerender.mp4"
-            _run_script(
-                "render.py",
-                [
-                    "--edl",
-                    str(edl_json),
-                    "--work-dir",
-                    str(work_dir),
-                    "--out",
-                    str(rerender_mp4),
-                ],
-            )
-            refreshed_title_spec = json.loads((work_dir / "title_spec.json").read_text("utf-8"))
-            self.assertEqual(refreshed_title_spec["text"], "Freshly regenerated title")
-            rerender_metrics = json.loads(
-                _run_script("score.py", [str(rerender_mp4), "--json"]).stdout
-            )
-            self.assertTrue(rerender_metrics["title_present"])
-
-            # 8. Optional features: --hook-json, highlight captions, image overlay, punch-in zoom.
-            from PIL import Image
-
-            opt_dir = tmp_dir / "work_options"
-            opt_dir.mkdir(parents=True, exist_ok=True)
-            overlay_png = opt_dir / "chart_card.png"
-            Image.new("RGBA", (600, 400), (59, 130, 246, 255)).save(overlay_png)
-
-            hook_handoff = opt_dir / "hook_handoff.json"
-            hook_handoff.write_text(
-                json.dumps(
-                    {
-                        "hook_line": "Put a clear title on screen right at the start.",
-                        "title_text": "Start with a frame-1 title",
-                        "ending_note": "Pay off with caption pacing.",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            opt_edl = opt_dir / "edl.json"
-            opt_mp4 = tmp_dir / "final_options.mp4"
-            _run_script(
-                "plan_edit.py",
-                [
-                    "--video",
-                    str(raw_video),
-                    "--transcript",
-                    str(transcript_json),
-                    "--inspect",
-                    str(inspect_json),
-                    "--hook-json",
-                    str(hook_handoff),
-                    "--caption-style",
-                    "highlight",
-                    "--overlays",
-                    f"{overlay_png}@0.5:2.0",
-                    "--zoom-lines",
-                    "1.0:2.2",
-                    "--out",
-                    str(opt_edl),
-                ],
-            )
-            opt_edl_data = json.loads(opt_edl.read_text(encoding="utf-8"))
-            self.assertEqual(opt_edl_data["title"]["text"], "Start with a frame-1 title")
-            self.assertEqual(opt_edl_data["captions"]["style"], "highlight")
-            self.assertEqual(len(opt_edl_data["overlays"]), 1)
-            self.assertEqual(len(opt_edl_data["zoom_lines"]), 1)
-
-            _run_script(
-                "render.py",
-                [
-                    "--edl",
-                    str(opt_edl),
-                    "--work-dir",
-                    str(opt_dir),
-                    "--out",
-                    str(opt_mp4),
-                ],
-            )
-            opt_metrics = json.loads(
-                _run_script("score.py", [str(opt_mp4), "--source", str(raw_video), "--json"]).stdout
-            )
-            self.assertTrue(opt_metrics["is_vertical_9_16"])
-            self.assertTrue(opt_metrics["title_present"])
-            self.assertTrue(opt_metrics["captions_present"])
-            self.assertEqual(opt_metrics["caption_style"], "highlight")
-            self.assertTrue(opt_metrics["overlays_present"])
 
 
 if __name__ == "__main__":
