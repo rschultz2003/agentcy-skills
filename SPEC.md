@@ -1,5 +1,7 @@
 # Specification: agentcy-skills
 
+> **Status: version 1 record.** This is the brief the first version was built from, kept for history. Sections 1 and 2 (scope, constraints, claims policy, privacy) still hold. The descriptions of `hook-writer` and of the `reel-editor` scripts below describe version 1 and were replaced on 12 Dec 2026. For how the skills work now, read their `SKILL.md` files. For why they changed, read `DECISIONS.md`.
+
 Testable requirements for `rschultz2003/agentcy-skills` v1, derived from the project handoff brief.
 
 ## 1. Product scope

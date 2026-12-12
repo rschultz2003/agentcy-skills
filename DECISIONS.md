@@ -15,3 +15,21 @@ Log of architectural and operational decisions made during execution, with one l
 - **Defer GitHub branch protection until public launch (M4)**: GitHub Free returned HTTP 403 on branch protection while the repository is private; branch protection with the required `verify` check will be enabled immediately upon flipping the repository public in M4.
 - **Add `(Korean, translated)` provenance tag on `banggububu` row in `research/viral_videos.csv`**: The row's `caption_style` states Korean while `hook_first_line` was already translated to English without the `(Korean, translated)` suffix used on the `kj_93` row; adding the label preserves translation provenance per `SPEC.md`.
 - **Stop optional M5 timing-measurement probe under the `>1/3` no-login failure rule**: Free, no-login `yt-dlp` hit `6/6` Instagram login/rate-limit failures (`0/17` paired hits measured) and public embed pages exposed zero direct video URLs, so `skills/reel-editor/references/rulebook.md` remains unchanged with `default, not measured` timing labels.
+
+## Version 2 rebuild (12 Dec 2026)
+
+- **One entry point (`reel.py`) instead of eleven scripts**: An agent or a person runs one command per step and cannot run stages out of order or with mismatched files.
+- **Captions and timings derived at render time, never stored**: Version 1 stored remapped caption times in `edl.json`, so editing the cut list left captions on screen for removed speech. With nothing stored there is nothing to drift.
+- **Bundle fonts and a face detector** (reverses the version 1 decision to avoid bundling binaries): System font discovery made output differ by machine, and a centre crop cut off-centre speakers out of frame. Montserrat, Archivo Black and Anton (SIL Open Font License) and the YuNet detector (MIT, 233 KB) ship with the skill, licences beside them.
+- **Run the face detector with onnxruntime directly**: onnxruntime is already a dependency of the speech package, so face detection adds no new install. The decoder was checked against OpenCV's own on the same images.
+- **Adaptive pause detection from each clip's own noise floor**: A fixed -40 dB threshold found no pauses at all in a clip with ordinary room noise.
+- **Settle word times into the sound they belong to before cutting**: The speech model stretches the first word after a silence back into that silence. Trusting those times left a filler in the audio and cut a real one-word sentence as if it were a breath.
+- **Decode the source once and pick segments by frame and sample number**: One seeked input per segment reached 3.2 GB of memory at 66 cuts. A single pass holds at about 0.4 GB. A line moved to the front still uses its own seeked input, because taking it from the single pass would buffer everything before it.
+- **Pass speech to the model as samples, not a file path**: The speech package's own file reader breaks with PyAV 19. Decoding with ffmpeg and handing over an array avoids it on every version.
+- **A measured check instead of a scorecard of dataset counts**: The version 1 scorecard quoted research counts beside each line and reported a noisy clip as in range. The check now reports only what it measured in the finished file, and `--listen` transcribes the result to confirm captions against speech.
+- **`hook-writer` has no script, no word cap and no numeric scores**: The 12-word cap came from how the research data was trimmed, not from a finding. Numeric scores looked like measurement. A skill that needs a checker script cannot be pasted into a chat.
+- **Test media is drawn and synthesised in code**: A drawn presenter that the face detector recognises and shaped noise that behaves like speech let the end-to-end tests run with no recorded media in the repository.
+- **End-to-end tests are a hard step in `verify` when ffmpeg is present**: They were a soft step that never blocked. The faults that mattered in version 1 were all end-to-end faults.
+- **Recount blocks moved from the root README to `research/README.md`**: The root page is for someone deciding whether to install. The research keeps its own page, still verified byte for byte by the recount test.
+- **Roadmap removed from the root README**: It listed skills that do not exist yet. They can return when there is something to install.
+

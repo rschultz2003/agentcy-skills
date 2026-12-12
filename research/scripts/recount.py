@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_VIRAL_CSV = REPO_ROOT / "research" / "viral_videos.csv"
 DEFAULT_RECOUNT_JSON = REPO_ROOT / "research" / "recount.json"
 DEFAULT_FINDINGS_MD = REPO_ROOT / "research" / "findings.md"
-DEFAULT_README_MD = REPO_ROOT / "README.md"
+DEFAULT_README_MD = REPO_ROOT / "research" / "README.md"
 
 SMALL_ACCOUNT_THRESHOLD = 50_000
 
@@ -848,7 +848,7 @@ def render_findings_markdown(payload: dict[str, Any]) -> str:
             "dataset does not support any claim that an edit causes virality. The difference "
             "likely sits in the topic, premise, and opening line, which remains an unmeasured "
             "hypothesis in this dataset.",
-            "- **Weaknesses matter.** Winners were hand-collected rather than sampled, "
+            "- **Weaknesses matter.** The videos were gathered by AI agents, not randomly sampled, "
             f"{big['video_count']} of {total} come from accounts with 50k or more followers, "
             "automatic scene detection under-counts jump cuts, music estimates are unreliable, "
             "and frame-accurate timing was not measured. "
@@ -966,7 +966,7 @@ def check_readme_markdown(
     if raw != expected:
         return [
             f"{readme_path} marked recount blocks ({', '.join(blocks)}) do not match "
-            "recount output; rerun research/scripts/recount.py --write-readme README.md"
+            "recount output; rerun research/scripts/recount.py --write-readme research/README.md"
         ]
     return []
 
@@ -1067,7 +1067,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--write-readme",
         type=Path,
         default=None,
-        help="Update marked recount stat blocks inside this README markdown file.",
+        help="Update marked recount stat blocks inside this markdown file (research/README.md).",
     )
     parser.add_argument(
         "--json-path",
@@ -1085,7 +1085,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--readme-path",
         type=Path,
         default=None,
-        help="Optional README.md path whose marked recount blocks are verified during --check.",
+        help="Markdown file whose marked recount blocks are verified during --check "
+        "(default: research/README.md).",
     )
     parser.add_argument(
         "--check",

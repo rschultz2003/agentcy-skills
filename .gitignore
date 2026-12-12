@@ -40,3 +40,6 @@ tiktok_controls.csv
 # OS and editor noise
 .DS_Store
 Thumbs.db
+
+# reel-editor working folders
+reel-work/
